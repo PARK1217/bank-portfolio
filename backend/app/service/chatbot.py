@@ -34,6 +34,7 @@ from ..errors import E_NOT_FOUND
 from ..exceptions import NotFoundError
 from ..observability import get_tracer
 from .chatbot_cache import get_cached, put_cached
+from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_prompts import build_system_prompt
 from .chatbot_suggestions import follow_up_questions
 from .llm import chat_completion as _llm_chat_completion
@@ -383,6 +384,39 @@ async def chat_send(
             "message_id": int(asst_row["MESSAGE_ID"]),
             "role_cd": "ASSISTANT",
             "content": short_reply,
+            "rag_tier_cd": None,
+            "sources": [],
+            "confidence": "HIGH",
+            "follow_up_questions": [],
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
+    # 다중 주제 가드 — 티어 라우팅(KEYWORD/FAQ/VECTOR) 앞단. 사용자가 서로 다른
+    # 도메인 2개 이상을 한 번에 물으면 LLM/벡터 호출 없이 곧장 우선순위 질의로
+    # 반환. KEYWORD/FAQ tier 가 첫 주제만 답하고 나머지를 무시하던 문제를 차단.
+    multi_topics = detect_multi_topic(message)
+    if multi_topics:
+        reply = build_multi_topic_reply(audience, multi_topics)
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, NULL, NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, reply, f"CUSTOMER:{customer_no}",
+            )
+        log.info(
+            "chatbot_multi_topic_guard",
+            session_id=session_id,
+            audience=audience,
+            topics=multi_topics,
+        )
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": reply,
             "rag_tier_cd": None,
             "sources": [],
             "confidence": "HIGH",
