@@ -616,12 +616,14 @@ function MessageBubble({
 }) {
   const isUser = msg.role_cd === "USER";
   const isDisambiguate = msg.intent === "DISAMBIGUATE";
+  const isRecommend = msg.intent === "RECOMMEND";
   // 상담원 연결 카드 노출 트리거:
   //   - confidence=LOW: 백엔드가 명시적으로 정보 부족 라벨
   //   - rag_tier_cd=null: 어떤 RAG 단계에도 매칭 안 된 fallback 답변
   //   - 출처 0건: 매칭 자체가 없었음
   //   - 모든 출처가 score < 0.40: 약관 검색은 매칭됐지만 유사도가 낮아 답변 신뢰성↓ (휴리스틱)
-  // DISAMBIGUATE 의도 응답은 답변 실패가 아니라 의도적 우선순위 질의이므로 핸드오프 숨김.
+  // DISAMBIGUATE/RECOMMEND 의도 응답은 답변 실패가 아니라 의도적 동적 응답이므로 핸드오프 숨김
+  // (RECOMMEND 는 PRODUCT 테이블 조회라 약관 sources 비어있는 게 정상).
   const lowScoreOnly =
     !isUser &&
     msg.sources.length > 0 &&
@@ -629,6 +631,7 @@ function MessageBubble({
   const needsHandoff =
     !isUser &&
     !isDisambiguate &&
+    !isRecommend &&
     (msg.confidence === "LOW" ||
       msg.rag_tier_cd === null ||
       msg.sources.length === 0 ||

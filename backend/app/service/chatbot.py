@@ -36,6 +36,11 @@ from ..observability import get_tracer
 from .chatbot_actions import actions_for
 from .chatbot_cache import get_cached, put_cached
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
+from .chatbot_product_recommender import (
+    build_recommendation,
+    detect_product_intent,
+    fetch_products,
+)
 from .chatbot_prompts import build_system_prompt
 from .chatbot_suggestions import follow_up_questions
 from .llm import chat_completion as _llm_chat_completion
@@ -425,6 +430,45 @@ async def chat_send(
             "follow_up_questions": list(multi_topics),
             # 프론트 신호: 핸드오프 카드·👍/👎 숨기고 chip 헤더 라벨 변경
             "intent": "DISAMBIGUATE",
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
+    # 상품 추천 의도 가드 — '○○ 추천' 류 자연 질문이면 RAG 우회하고 PRODUCT 테이블
+    # 직접 조회해 정확한 상품 리스트 + 각 상품 deep link actions 반환.
+    # KEYWORD/FAQ tier 가 "적금 추천"을 AUTO_TRANSFER 의 "적금 자동납입 등록" 으로 잘못
+    # 매칭하던 문제 차단.
+    product_intent = detect_product_intent(message)
+    if product_intent:
+        products = await fetch_products(product_intent)
+        reply, product_actions = build_recommendation(product_intent, products)
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, 'KEYWORD', NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, reply, f"CUSTOMER:{customer_no}",
+            )
+        log.info(
+            "chatbot_product_recommend",
+            session_id=session_id,
+            product_type=product_intent,
+            product_count=len(products),
+        )
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": reply,
+            "rag_tier_cd": "KEYWORD",
+            "sources": [],
+            "actions": product_actions,
+            "confidence": "HIGH",
+            "follow_up_questions": [],
+            # 프론트 needsHandoff 가드 — sources 비어있고 약관 미인용이라도 핸드오프
+            # 카드 안 띄움 (의도적 동적 응답).
+            "intent": "RECOMMEND",
             "created_at": asst_row["CREATED_AT"],
         }
         return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
