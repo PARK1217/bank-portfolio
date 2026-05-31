@@ -95,6 +95,11 @@ _TARGET_TABLE_RULES: list[tuple[re.Pattern[str], str, int | None]] = [
     (re.compile(r"^/api/admin/observability/llm-calls/(\d+)$"),       "AI_LLM_CALL_LOG", 1),
     (re.compile(r"^/api/admin/observability/llm-calls$"),             "AI_LLM_CALL_LOG", None),
     (re.compile(r"^/api/admin/observability/stats$"),                 "AI_LLM_CALL_LOG", None),
+    (re.compile(r"^/api/admin/faq-drafts/(\d+)/approve$"),            "AI_FAQ_DRAFT",    1),
+    (re.compile(r"^/api/admin/faq-drafts/(\d+)/reject$"),             "AI_FAQ_DRAFT",    1),
+    (re.compile(r"^/api/admin/faq-drafts/(\d+)$"),                    "AI_FAQ_DRAFT",    1),
+    (re.compile(r"^/api/admin/faq-drafts/gap-candidates$"),           "AI_CHATBOT_FEEDBACK", None),
+    (re.compile(r"^/api/admin/faq-drafts$"),                          "AI_FAQ_DRAFT",    None),
 ]
 
 

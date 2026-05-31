@@ -601,6 +601,40 @@ export interface FeedbackDetail {
   evaluation: RagEvalScores | null;
 }
 
+// AI_FAQ_DRAFT — KNOWLEDGE_GAP 피드백 → FAQ 초안 큐 → 승인 → AI_FAQ
+export interface GapCandidate {
+  question: string;
+  count: number;
+  feedback_ids: number[];
+  audience_cd: string;
+  last_at: string;
+}
+export interface GapCandidatesResponse {
+  items: GapCandidate[];
+  total: number;
+}
+
+export interface FaqDraft {
+  draft_id: number;
+  category: string | null;
+  question: string;
+  answer: string;
+  audience_cd: string;
+  status_cd: string; // PENDING / APPROVED / REJECTED
+  source_feedback_ids: number[] | null;
+  source_questions: string[] | null;
+  generated_by: string | null;
+  review_note: string | null;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  approved_faq_id: number | null;
+  created_at: string;
+}
+export interface FaqDraftListResponse {
+  items: FaqDraft[];
+  total: number;
+}
+
 
 export interface AccountDetail {
   account: {

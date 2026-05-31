@@ -22,6 +22,7 @@ import {
   MessageSquare,
   Megaphone,
   FileText,
+  ClipboardList,
   LogOut,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -86,6 +87,7 @@ const MENU: MenuEntry[] = [
       { href: "/fds", label: "이상거래 조사 (FDS)", icon: ShieldAlert },
       { href: "/health", label: "외부 연동 상태", icon: Activity },
       { href: "/observability", label: "AI 호출 추적 (Phoenix)", icon: Sparkles },
+      { href: "/faq-drafts", label: "FAQ 초안 큐", icon: ClipboardList },
       { href: "/audit", label: "감사 로그", icon: ScrollText },
     ],
   },
