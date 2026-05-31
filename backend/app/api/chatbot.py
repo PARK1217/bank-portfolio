@@ -14,6 +14,7 @@ import structlog
 from fastapi import APIRouter, Depends, Query
 
 from ..schema.chatbot import (
+    ChatAction,
     ChatFeedbackRequest,
     ChatMessageItem,
     ChatSendRequest,
@@ -52,6 +53,7 @@ def _to_msg(m: dict) -> ChatMessageItem:
         content=m["content"],
         rag_tier_cd=m["rag_tier_cd"],
         sources=[ChatSourceRef(**s) for s in m["sources"]],
+        actions=[ChatAction(**a) for a in (m.get("actions") or [])],
         confidence=m["confidence"],
         follow_up_questions=m.get("follow_up_questions") or [],
         intent=m.get("intent"),

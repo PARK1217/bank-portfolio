@@ -19,6 +19,13 @@ class ChatSourceRef(BaseModel):
     score: float | None = None
 
 
+class ChatAction(BaseModel):
+    """답변 카드 아래에 렌더할 액션 버튼 (다음 화면 이동·기능 호출)."""
+    label: str = Field(..., description="버튼 텍스트")
+    href: str = Field(..., description="이동할 SPA 라우트 (예: /products/201)")
+    kind: str = Field("primary", description="primary 강조 / secondary 보조")
+
+
 class ChatMessageItem(BaseModel):
     message_id: int
     role_cd: str = Field(..., description="USER / ASSISTANT")
@@ -27,6 +34,10 @@ class ChatMessageItem(BaseModel):
         None, description="KEYWORD / FAQ / VECTOR (ASSISTANT 메시지에만)"
     )
     sources: list[ChatSourceRef] = Field(default_factory=list)
+    actions: list[ChatAction] = Field(
+        default_factory=list,
+        description="답변 카드 아래 노출할 액션 버튼 (다음 화면 이동·기능 바로가기). KEYWORD/FAQ tier 매칭 시 카테고리·키워드 기반 자동 생성.",
+    )
     confidence: str | None = Field(None, description="HIGH/MEDIUM/LOW")
     follow_up_questions: list[str] = Field(
         default_factory=list,

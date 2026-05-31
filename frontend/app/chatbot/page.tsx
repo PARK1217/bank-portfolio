@@ -35,12 +35,19 @@ interface ChatSourceRef {
   score: number | null;
 }
 
+interface ChatAction {
+  label: string;
+  href: string;
+  kind: "primary" | "secondary" | string;
+}
+
 interface ChatMessageItem {
   message_id: number;
   role_cd: "USER" | "ASSISTANT";
   content: string;
   rag_tier_cd: "KEYWORD" | "FAQ" | "VECTOR" | null;
   sources: ChatSourceRef[];
+  actions?: ChatAction[];
   confidence: "HIGH" | "MEDIUM" | "LOW" | null;
   follow_up_questions: string[];
   // 응답 의도. "DISAMBIGUATE" 이면 다중 주제 우선순위 질의 — 핸드오프·피드백 숨기고
@@ -653,6 +660,9 @@ function MessageBubble({
               <AssistantMeta msg={msg} feedback={feedback} onFeedback={onFeedback} />
             )}
             {needsHandoff ? <HandoffCard sessionId={sessionId} /> : null}
+            {msg.actions && msg.actions.length > 0 ? (
+              <ChatActions items={msg.actions} disabled={sending} />
+            ) : null}
             {msg.follow_up_questions?.length > 0 ? (
               <FollowUpChips
                 items={msg.follow_up_questions}
@@ -695,6 +705,40 @@ function HandoffCard({ sessionId }: { sessionId: number | null }) {
         >
           상담원 연결 신청 →
         </Link>
+      </div>
+    </div>
+  );
+}
+
+
+function ChatActions({
+  items,
+  disabled,
+}: {
+  items: ChatAction[];
+  disabled: boolean;
+}) {
+  return (
+    <div className="space-y-1 px-1 pt-1">
+      <p className="text-[11px] text-muted-foreground">바로가기</p>
+      <div className="flex flex-wrap gap-1.5">
+        {items.map((a) => (
+          <Link
+            key={`${a.href}::${a.label}`}
+            href={a.href}
+            aria-disabled={disabled}
+            className={cn(
+              "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
+              a.kind === "primary"
+                ? "border-primary/40 bg-primary text-primary-foreground hover:bg-primary/90"
+                : "border-border bg-background text-foreground/85 hover:bg-accent",
+              disabled && "pointer-events-none opacity-50",
+            )}
+          >
+            {a.label}
+            <span aria-hidden="true">→</span>
+          </Link>
+        ))}
       </div>
     </div>
   );

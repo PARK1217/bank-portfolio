@@ -33,6 +33,7 @@ from ..db import get_pool
 from ..errors import E_NOT_FOUND
 from ..exceptions import NotFoundError
 from ..observability import get_tracer
+from .chatbot_actions import actions_for
 from .chatbot_cache import get_cached, put_cached
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_prompts import build_system_prompt
@@ -515,6 +516,7 @@ async def chat_send(
 
     tier: str | None
     sources: list[dict] = []
+    actions: list[dict] = []
     matched_category: str | None = None
     matched_faq_id: int | None = None
     # ADMIN audience 호출 시 — FAQ/KEYWORD tier 짧은 응답 대신 항상 LLM 합성으로 통과.
@@ -540,6 +542,12 @@ async def chat_send(
             "score": round(_to_score(top_faq_d), 3),
         })
         confidence = "HIGH" if top_faq_d <= 0.30 else "MEDIUM"
+        # 답변 카드 아래 액션 버튼 — 카테고리 + 답변 본문 키워드/상품 ID 기반.
+        actions = actions_for(
+            category=top_faq["CATEGORY"],
+            question=top_faq["QUESTION"],
+            answer=answer,
+        )
     elif (top_terms is not None and top_terms_d <= 0.70) or (force_llm and rows):
         tier = "VECTOR"
 
@@ -747,6 +755,7 @@ async def chat_send(
         "content": answer,
         "rag_tier_cd": tier,
         "sources": sources,
+        "actions": actions,
         "confidence": confidence,
         "follow_up_questions": follow_ups,
         "created_at": asst_row["CREATED_AT"],
