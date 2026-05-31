@@ -94,6 +94,9 @@ const HANDOFF_EMAIL = "support@daon.example";
 
 // 종료된 챗봇 세션 sessionStorage 키 — 탭을 닫으면 자연스럽게 해제.
 const ENDED_SESSIONS_KEY = "chatbot.endedSessions";
+// 활성 세션 — 같은 탭에서 다른 페이지 갔다 와도 대화 이어보기. 탭 닫으면 해제.
+// startNewSession() 으로 null 되면 effect 가 자동으로 sessionStorage 에서도 제거.
+const ACTIVE_SESSION_KEY = "chatbot.activeSession";
 
 
 function stripMarkdown(text: string): string {
@@ -134,6 +137,33 @@ function ChatScreen() {
       // ignore
     }
   }, []);
+
+  // 활성 세션 복원 — URL ?session= 가 없으면 sessionStorage 의 마지막 활성 세션을 사용.
+  // 같은 탭에서 다른 페이지 갔다 돌아와도 대화가 끊기지 않게.
+  useEffect(() => {
+    if (initialSessionId) return;          // URL 우선
+    if (sessionId !== null) return;        // 이미 잡혀 있으면 skip
+    try {
+      const raw = sessionStorage.getItem(ACTIVE_SESSION_KEY);
+      if (!raw) return;
+      const n = parseInt(raw, 10);
+      if (Number.isFinite(n)) setSessionId(n);
+    } catch {
+      // ignore
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // sessionId 가 정해질 때마다 sessionStorage 에 미러. null 이면 키 제거 —
+  // startNewSession() 이 setSessionId(null) 만 호출해도 자동 정리됨.
+  useEffect(() => {
+    try {
+      if (sessionId == null) sessionStorage.removeItem(ACTIVE_SESSION_KEY);
+      else sessionStorage.setItem(ACTIVE_SESSION_KEY, String(sessionId));
+    } catch {
+      // ignore
+    }
+  }, [sessionId]);
 
   // 기존 세션이면 히스토리 로드
   useEffect(() => {
