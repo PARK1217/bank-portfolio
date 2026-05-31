@@ -58,9 +58,10 @@ export default function FaqDraftsPage() {
             </div>
             <div>
               <span className="font-medium text-foreground">승인 후 안내</span>: AI_FAQ 에 즉시 반영되지만 벡터
-              인덱스 갱신은 별도. 검색에 노출되려면{" "}
-              <span className="font-mono text-[11px]">backend/app/scripts/build_embeddings.py</span> 재실행이
-              필요합니다 (배치).
+              인덱스 갱신은 별도. 검색에 노출되려면 컨테이너에서{" "}
+              <span className="font-mono text-[11px]">python -m app.scripts.embed_missing</span> 을 실행해
+              주세요 (비파괴·증분, 승인본만 임베딩). <span className="text-warning">build_embeddings.py 는
+              TRUNCATE 라 승인본을 삭제하므로 사용 금지.</span>
             </div>
           </div>
         </CardContent>

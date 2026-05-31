@@ -7,7 +7,8 @@
 --     → 직전 USER 질문 묶음 + LLM 초안 작성
 --     → AI_FAQ_DRAFT (STATUS_CD=PENDING)
 --     → 관리자 승인 → AI_FAQ INSERT (STATUS=ACTIVE, SOURCE_TAG=GAP_DRAFT)
---     → 별도 임베딩 스크립트(backend/app/scripts/build_embeddings.py) 재실행으로 벡터 색인
+--     → 증분 임베딩 스크립트(backend/app/scripts/embed_missing.py) 재실행으로 벡터 색인
+--       (build_embeddings.py 는 TRUNCATE 라 사용 금지 — 승인본 삭제됨)
 --
 -- 자동 임베딩은 의도적으로 안 함: (1) 잘못된 자동 반영의 규제·신뢰 리스크,
 -- (2) 임베딩 모델 호출 비용/시간이 트랜잭션에 부적합. 사람 승인 + 배치 색인이 안전.

@@ -5,10 +5,12 @@
     → 직전 USER 질문 묶음 (list_gap_candidates)
     → LLM 초안 작성 (generate_draft) → AI_FAQ_DRAFT INSERT (create_draft)
     → 관리자 승인(approve_draft) → AI_FAQ INSERT (STATUS=ACTIVE, SOURCE_TAG=GAP_DRAFT)
-    → 별도 임베딩 스크립트(build_embeddings.py) 재실행으로 벡터 색인
+    → 증분 임베딩 스크립트(embed_missing.py) 재실행으로 벡터 색인 (비파괴, EMBEDDING IS NULL 만)
 
 자동 임베딩은 의도적으로 안 한다 — 잘못된 자동 반영 리스크 + 임베딩 호출이 트랜잭션에
 부적합. 승인 후 사람이 배치 색인하는 것이 안전.
+build_embeddings.py / build_admin_embeddings.py 는 TRUNCATE/DELETE 패턴이라
+승인본을 함께 날린다 — 시드 재구축 용도로만 사용.
 """
 
 from __future__ import annotations
