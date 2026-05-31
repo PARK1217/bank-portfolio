@@ -111,9 +111,12 @@ def detect_multi_topic(message: str) -> list[str] | None:
 
 
 def build_multi_topic_reply(audience: str, topics: list[str]) -> str:
-    """audience 별 톤으로 우선순위 질의 응답 생성. LLM 호출 없음."""
-    lines = [f"({i + 1}) {t}" for i, t in enumerate(topics)]
-    body = "\n".join(lines)
+    """audience 별 헤드라인 한 줄만. 옵션은 follow_up_questions chip 으로 별도 렌더.
+
+    옵션을 텍스트 본문에도 같이 넣으면 chip 과 중복돼 어수선해지므로 헤드라인만.
+    `topics` 인자는 인터페이스 일관성 위해 받기만 하고 본문엔 포함 X.
+    """
+    _ = topics  # noqa: F841 — 의도적으로 미사용 (chip 으로 별도 표시)
     if (audience or "USER").upper() == "ADMIN":
-        return f"여러 주제가 섞여 있어요 — 우선순위 알려주세요.\n{body}"
-    return f"여러 가지를 한 번에 말씀해 주셨네요. 어떤 것부터 도와드릴까요?\n{body}"
+        return "여러 주제가 섞여 있어요 — 어떤 것부터 도와드릴까요?"
+    return "여러 가지를 한 번에 말씀해 주셨네요. 어떤 것부터 도와드릴까요?"

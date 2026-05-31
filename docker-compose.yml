@@ -86,6 +86,11 @@ services:
     environment:
       NEXT_PUBLIC_API_URL: http://localhost:8001
       TZ: Asia/Seoul
+      # Windows + Docker bind-mount 환경에서 inotify 가 전파되지 않는 문제 보정.
+      # next.config 의 watchOptions.poll 만으로는 Next 14 App Router 에서 누락이
+      # 잦아서, webpack watchpack 의 env-level 강제 폴링까지 같이 켠다.
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
     ports:
       - "3001:3000"  # 기존 banking 스택(3000)과 분리
     depends_on:
