@@ -154,7 +154,12 @@ async def follow_up_questions(
     matched_faq_id: int | None,
     k: int = 3,
 ) -> list[str]:
-    """매칭 카테고리에서 동일 카테고리의 다른 FAQ 질문 k건. 매칭 없으면 토큰 overlap top-k."""
+    """매칭 카테고리에서 동일 카테고리의 다른 FAQ 질문 k건. 매칭 없으면 토큰 overlap top-k.
+
+    SYNTH_SOP / AIHUB row 는 QUESTION 필드가 문서 청크 title("○○ — N. xxx") 이라
+    실제 질문이 아니다 → follow-up 후보에서 제외 (사용자에게 잡음). 큐레이션된
+    SEED / GAP_DRAFT / 미지정 만 남긴다.
+    """
     pool = get_pool()
     async with pool.acquire() as conn:
         if matched_category and matched_category != "TERMS":
@@ -162,6 +167,8 @@ async def follow_up_questions(
                 'SELECT "FAQ_ID","QUESTION" FROM public."AI_FAQ" '
                 "WHERE \"STATUS_CD\" = 'ACTIVE' "
                 "  AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\" = 'N') "
+                "  AND (\"SOURCE_TAG\" IS NULL "
+                "       OR \"SOURCE_TAG\" NOT IN ('SYNTH_SOP', 'AIHUB')) "
                 '  AND "CATEGORY" = $1 '
                 '  AND ($2::int IS NULL OR "FAQ_ID" <> $2) '
                 'ORDER BY "FAQ_ID" LIMIT 10',
@@ -175,6 +182,8 @@ async def follow_up_questions(
             'SELECT "FAQ_ID","CATEGORY","QUESTION" FROM public."AI_FAQ" '
             "WHERE \"STATUS_CD\" = 'ACTIVE' "
             "  AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\" = 'N') "
+            "  AND (\"SOURCE_TAG\" IS NULL "
+            "       OR \"SOURCE_TAG\" NOT IN ('SYNTH_SOP', 'AIHUB')) "
             "  AND \"CATEGORY\" <> 'TERMS' "
         )
 
