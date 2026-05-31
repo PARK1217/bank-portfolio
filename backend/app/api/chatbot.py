@@ -39,6 +39,7 @@ from ..service.chatbot import (
     search_terms,
 )
 from ..service.chatbot_feedback import submit_feedback_db
+from ..service.chatbot_redact import redact_assistant_message, redact_source_detail
 from ..service.chatbot_suggestions import list_personalized_suggestions
 from ..service.token import TokenService
 
@@ -68,6 +69,8 @@ async def send_message(
     tokens: TokenService = Depends(get_token_service),
 ) -> ChatSendResponse:
     result = await chat_send(user.customer_no, req.message, req.session_id, tokens)
+    # USER 챗봇 — 내부 화면 코드(SCR-XX-NNN) 정리
+    redact_assistant_message(result.get("assistant_message"))
     log.info(
         "chat_message",
         session_id=result["session_id"],
@@ -113,6 +116,7 @@ async def get_chat_source(
     tokens: TokenService = Depends(get_token_service),
 ) -> ChatSourceResponse:
     src = await get_source(doc_token, tokens, user.customer_no)
+    redact_source_detail(src)
     return ChatSourceResponse(
         doc_token=src["doc_token"],
         terms_id=src["terms_id"],
@@ -158,7 +162,12 @@ async def get_session_detail(
     user: CurrentCustomer = Depends(current_customer),
     tokens: TokenService = Depends(get_token_service),
 ) -> dict:
-    return await get_session(user.customer_no, session_id, tokens)
+    result = await get_session(user.customer_no, session_id, tokens)
+    # USER 챗봇 — 히스토리 메시지의 내부 코드 정리 (새 응답과 일관성)
+    for m in (result.get("messages") or []):
+        if m.get("role_cd") == "ASSISTANT":
+            redact_assistant_message(m)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -187,6 +196,7 @@ async def get_chat_source_alias(
 ) -> ChatSourceResponse:
     """frontend `chatbot/source/[docToken]/page.tsx` 가 단수형으로 호출."""
     src = await get_source(doc_token, tokens, user.customer_no)
+    redact_source_detail(src)
     return ChatSourceResponse(
         doc_token=src["doc_token"],
         terms_id=src["terms_id"],
