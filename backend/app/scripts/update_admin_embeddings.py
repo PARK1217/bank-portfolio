@@ -31,8 +31,11 @@ CATEGORY_MAP = {
     "09-foreign-exchange":    ("FX",              "ADMIN"),
     "10-system-ops":          ("SYSTEM_OPS",      "ADMIN"),
     "11-deposit-termination": ("DEPOSIT_OPS",     "ADMIN"),
-    "12-products-catalog":    ("PRODUCT_CATALOG", "BOTH"),
-    "13-user-screen-guide":   ("SCREEN_GUIDE",    "BOTH"),
+    # 12·13 은 직원 운영 매뉴얼(상품 카탈로그·화면 응대 안내) — 고객 챗봇 누수 방지
+    # 위해 ADMIN 으로 좁힘. BOTH 였던 시드가 USER 챗봇에 잡혀 직원 톤 답변이 노출되던
+    # 문제를 db/28_synth_sop_admin_only.sql 와 함께 영구 정정. SYNTH_SOP ⇒ ADMIN 인보리언트.
+    "12-products-catalog":    ("PRODUCT_CATALOG", "ADMIN"),
+    "13-user-screen-guide":   ("SCREEN_GUIDE",    "ADMIN"),
     "14-admin-screen-guide":  ("SCREEN_GUIDE",    "ADMIN"),
 }
 
