@@ -54,6 +54,7 @@ def _to_msg(m: dict) -> ChatMessageItem:
         sources=[ChatSourceRef(**s) for s in m["sources"]],
         confidence=m["confidence"],
         follow_up_questions=m.get("follow_up_questions") or [],
+        intent=m.get("intent"),
         created_at=m["created_at"],
     )
 

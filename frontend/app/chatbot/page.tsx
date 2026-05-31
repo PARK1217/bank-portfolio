@@ -43,6 +43,9 @@ interface ChatMessageItem {
   sources: ChatSourceRef[];
   confidence: "HIGH" | "MEDIUM" | "LOW" | null;
   follow_up_questions: string[];
+  // 응답 의도. "DISAMBIGUATE" 이면 다중 주제 우선순위 질의 — 핸드오프·피드백 숨기고
+  // follow_up_questions 는 "이어서 물어볼 만한 질문" 이 아니라 선택 옵션으로 렌더.
+  intent?: "DISAMBIGUATE" | string | null;
   created_at: string;
 }
 
@@ -605,17 +608,20 @@ function MessageBubble({
   sessionId: number | null;
 }) {
   const isUser = msg.role_cd === "USER";
+  const isDisambiguate = msg.intent === "DISAMBIGUATE";
   // 상담원 연결 카드 노출 트리거:
   //   - confidence=LOW: 백엔드가 명시적으로 정보 부족 라벨
   //   - rag_tier_cd=null: 어떤 RAG 단계에도 매칭 안 된 fallback 답변
   //   - 출처 0건: 매칭 자체가 없었음
   //   - 모든 출처가 score < 0.40: 약관 검색은 매칭됐지만 유사도가 낮아 답변 신뢰성↓ (휴리스틱)
+  // DISAMBIGUATE 의도 응답은 답변 실패가 아니라 의도적 우선순위 질의이므로 핸드오프 숨김.
   const lowScoreOnly =
     !isUser &&
     msg.sources.length > 0 &&
     msg.sources.every((s) => (s.score ?? 1) < 0.4);
   const needsHandoff =
     !isUser &&
+    !isDisambiguate &&
     (msg.confidence === "LOW" ||
       msg.rag_tier_cd === null ||
       msg.sources.length === 0 ||
@@ -642,10 +648,18 @@ function MessageBubble({
 
         {!isUser ? (
           <>
-            <AssistantMeta msg={msg} feedback={feedback} onFeedback={onFeedback} />
+            {/* 분기 응답엔 👍/👎 가 의미 없음 — 사용자가 다음 선택을 해야 할 단계 */}
+            {isDisambiguate ? null : (
+              <AssistantMeta msg={msg} feedback={feedback} onFeedback={onFeedback} />
+            )}
             {needsHandoff ? <HandoffCard sessionId={sessionId} /> : null}
             {msg.follow_up_questions?.length > 0 ? (
-              <FollowUpChips items={msg.follow_up_questions} onPick={onFollowUp} disabled={sending} />
+              <FollowUpChips
+                items={msg.follow_up_questions}
+                onPick={onFollowUp}
+                disabled={sending}
+                variant={isDisambiguate ? "choice" : "suggestion"}
+              />
             ) : null}
           </>
         ) : null}
@@ -691,14 +705,20 @@ function FollowUpChips({
   items,
   onPick,
   disabled,
+  variant = "suggestion",
 }: {
   items: string[];
   onPick: (q: string) => void;
   disabled: boolean;
+  // "suggestion" — 답변 뒤 부가 추천 / "choice" — 분기 응답의 실제 선택 옵션 (강조 색)
+  variant?: "suggestion" | "choice";
 }) {
+  const isChoice = variant === "choice";
   return (
     <div className="space-y-1 px-1 pt-1">
-      <p className="text-[11px] text-muted-foreground">이어서 물어볼 만한 질문</p>
+      <p className="text-[11px] text-muted-foreground">
+        {isChoice ? "원하시는 항목을 선택해 주세요" : "이어서 물어볼 만한 질문"}
+      </p>
       <div className="flex flex-wrap gap-1.5">
         {items.map((q) => (
           <button
@@ -706,7 +726,12 @@ function FollowUpChips({
             type="button"
             disabled={disabled}
             onClick={() => onPick(q)}
-            className="rounded-full border bg-background px-2.5 py-1 text-[11px] text-foreground/80 hover:bg-accent disabled:opacity-50"
+            className={cn(
+              "rounded-full border px-2.5 py-1 text-[11px] disabled:opacity-50",
+              isChoice
+                ? "border-primary/30 bg-primary/10 text-primary hover:bg-primary/15"
+                : "border-border bg-background text-foreground/80 hover:bg-accent",
+            )}
           >
             {q}
           </button>

@@ -420,7 +420,10 @@ async def chat_send(
             "rag_tier_cd": None,
             "sources": [],
             "confidence": "HIGH",
-            "follow_up_questions": [],
+            # 선택 가능한 옵션을 chip 으로 렌더 — 클릭 시 그 라벨이 다음 메시지로 전송
+            "follow_up_questions": list(multi_topics),
+            # 프론트 신호: 핸드오프 카드·👍/👎 숨기고 chip 헤더 라벨 변경
+            "intent": "DISAMBIGUATE",
             "created_at": asst_row["CREATED_AT"],
         }
         return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}

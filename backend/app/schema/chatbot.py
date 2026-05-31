@@ -32,6 +32,10 @@ class ChatMessageItem(BaseModel):
         default_factory=list,
         description="ASSISTANT 메시지 아래 표시할 연계 질문 후보 (k=3)",
     )
+    intent: str | None = Field(
+        None,
+        description="ASSISTANT 응답 의도. None=일반 답변, 'DISAMBIGUATE'=다중 주제 우선순위 질의 (핸드오프·피드백 숨김, follow_up_questions 가 선택 옵션)",
+    )
     created_at: datetime
 
 
