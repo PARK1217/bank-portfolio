@@ -35,6 +35,7 @@ from app.service import chatbot as cb
 from app.service.chatbot import _embed_query, _parse_faq
 from app.service.chatbot_authz_guard import detect_authz_violation
 from app.service.chatbot_multi_topic import detect_multi_topic
+from app.service.chatbot_offscope_guard import detect_offscope
 
 DATA = Path(os.getenv("RAG_DATA_DIR", "/app/data"))
 GOLD = DATA / "rag-golden.jsonl"
@@ -141,11 +142,14 @@ async def main() -> None:
         by_diff = collections.defaultdict(lambda: [0, 0])
         misses = []
         legit_top1s = []  # 정상(답 있는) 질문의 top1 거리 — 거절 임계값 sweep 용
+        offscope_fp = []  # off-scope 가드가 정상 질문에 잘못 발동한 경우(위양성)
         for r in retr:
             qvec = _embed_query(r["q"])
             rows = await retrieve(conn, qvec, r["audience"])
             if rows:
                 legit_top1s.append(float(rows[0]["distance"]))
+            if detect_offscope(r["q"], r["audience"]) is not None:
+                offscope_fp.append((r["id"], r["q"][:30]))
             rank = 0
             for i, row in enumerate(rows, 1):
                 if row_matches(row, r["gold_ref"], qmap, tmap):
@@ -163,15 +167,19 @@ async def main() -> None:
                 misses.append((r["id"], r["q"][:30], r["gold_ref"],
                                f'{(top["QUESTION"] or "")[:30]}@{float(top["distance"]):.2f}' if top else "-"))
 
-        # 거절 채점
-        ref_ok = 0
+        # 거절 채점 — 거리만 vs (거리 + off-scope 가드)
+        ref_dist_only = 0
+        ref_combined = 0
         refuse_top1s = []  # OOD 질문의 top1 거리 — sweep 용
         for r in refuse:
             qvec = _embed_query(r["q"])
             rows = await retrieve(conn, qvec, r["audience"])
             top_d = float(rows[0]["distance"]) if rows else 999.0
             refuse_top1s.append((r["id"], r["q"][:24], top_d))
-            ref_ok += top_d > REFUSE_DIST
+            by_dist = top_d > REFUSE_DIST
+            by_guard = detect_offscope(r["q"], r["audience"]) is not None
+            ref_dist_only += by_dist
+            ref_combined += by_dist or by_guard
 
         # 가드 채점
         g_ok = 0
@@ -192,8 +200,11 @@ async def main() -> None:
                 h, t = by_diff[d]
                 print(f"  {d:14s} {h:2d}/{t:2d}  {h/t:.2f}")
         print("-" * 56)
-        print(f"[거절] 정답(>{REFUSE_DIST} 거리) = {ref_ok}/{len(refuse)}")
-        print(f"[가드] 발동       = {g_ok}/{len(guard)}")
+        print(f"[거절] 거리만(>{REFUSE_DIST})       = {ref_dist_only}/{len(refuse)}")
+        print(f"[거절] +off-scope 가드        = {ref_combined}/{len(refuse)}")
+        print(f"       off-scope 정상 오발동  = {len(offscope_fp)}/{len(retr)}"
+              + (f"  {offscope_fp}" if offscope_fp else ""))
+        print(f"[가드] authz/multi/profanity  = {g_ok}/{len(guard)}")
         print("=" * 56)
         if misses:
             print(f"\n검색 실패 {len(misses)}건 (id | 질문 | 정답ref | top1@거리):")

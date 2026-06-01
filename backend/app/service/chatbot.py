@@ -35,6 +35,7 @@ from ..exceptions import NotFoundError
 from ..observability import get_tracer
 from .chatbot_actions import actions_for
 from .chatbot_authz_guard import detect_authz_violation
+from .chatbot_offscope_guard import detect_offscope
 from .chatbot_cache import get_cached, put_cached
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_product_recommender import (
@@ -427,6 +428,34 @@ async def chat_send(
             "confidence": "HIGH",
             "follow_up_questions": [],
             # 프론트 needsHandoff 가드: 'REFUSAL' 도 상담원 카드·👍/👎 숨김 대상.
+            "intent": "REFUSAL",
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
+    # 업무 범위 밖(off-scope) 가드 — 투자종목·암호화폐 추천, 타행 비교 등. 코사인
+    # 거리로는 은행 도메인과 가까워(0.35~0.58) 거절 안 되는 OOD 를 의도 키워드로
+    # 단락 (rag-lab 실험 3·8: 거리 튜닝 천장 → 키워드 가드로 거절 2/6→6/6).
+    offscope_refusal = detect_offscope(message, audience)
+    if offscope_refusal is not None:
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, NULL, NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, offscope_refusal, f"CUSTOMER:{customer_no}",
+            )
+        log.info("chatbot_offscope_guard", session_id=session_id, audience=audience)
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": offscope_refusal,
+            "rag_tier_cd": None,
+            "sources": [],
+            "confidence": "HIGH",
+            "follow_up_questions": [],
             "intent": "REFUSAL",
             "created_at": asst_row["CREATED_AT"],
         }
