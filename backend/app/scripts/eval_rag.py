@@ -70,8 +70,11 @@ def terms_titlemap() -> dict[str, str]:
     return m
 
 
-async def retrieve(conn, qvec: str, audience: str):
-    audience_filter = ["USER", "BOTH"] if audience != "ADMIN" else ["USER", "ADMIN", "BOTH"]
+def _aud_filter(audience: str) -> list[str]:
+    return ["USER", "BOTH"] if audience != "ADMIN" else ["USER", "ADMIN", "BOTH"]
+
+
+async def retrieve(conn, qvec: str, audience: str, limit: int = 5):
     return await conn.fetch(
         'SELECT "FAQ_ID","CATEGORY","QUESTION","AUDIENCE_CD","SOURCE_TAG", '
         '("EMBEDDING" <=> $1::vector) - '
@@ -79,8 +82,8 @@ async def retrieve(conn, qvec: str, audience: str):
         'FROM public."AI_FAQ" '
         "WHERE \"STATUS_CD\"='ACTIVE' AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\"='N') "
         'AND "AUDIENCE_CD" = ANY($2::text[]) '
-        "ORDER BY distance LIMIT 5",
-        qvec, audience_filter,
+        f"ORDER BY distance LIMIT {int(limit)}",
+        qvec, _aud_filter(audience),
     )
 
 
@@ -280,6 +283,80 @@ async def main() -> None:
                     continue
                 rw = await llm_rewrite_query(r["q"])
                 print(f"  {r['id']}: {r['q'][:30]}  →  {rw[:40]}")
+
+        # ---- 하이브리드 RRF offline 측정 (HYBRID_EVAL=1) ----
+        if os.getenv("HYBRID_EVAL"):
+            from app.service.chatbot import _tokenize
+            from app.service.chatbot_query_rewrite import normalize_query
+
+            print("\n" + "=" * 56)
+            print("하이브리드 RRF (벡터 top20 + sparse top20 → RRF top5)")
+            allrows = await conn.fetch(
+                'SELECT "FAQ_ID","CATEGORY","QUESTION","ANSWER","AUDIENCE_CD","SOURCE_TAG" '
+                'FROM public."AI_FAQ" WHERE "STATUS_CD"=\'ACTIVE\' '
+                "AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\"='N')"
+            )
+            docs = {}
+            for rr_ in allrows:
+                txt = (rr_["QUESTION"] or "") + " " + (rr_["ANSWER"] or "")[:1000]
+                docs[int(rr_["FAQ_ID"])] = {
+                    "CATEGORY": rr_["CATEGORY"], "QUESTION": rr_["QUESTION"],
+                    "SOURCE_TAG": rr_["SOURCE_TAG"], "AUD": rr_["AUDIENCE_CD"],
+                    "tok": _tokenize(txt), "low": txt.lower(),
+                }
+            print(f"  코퍼스 {len(docs)} 토큰화 완료")
+
+            def sparse_rank(query, audience, mode, nn=20):
+                qtok = _tokenize(query)
+                allow = set(_aud_filter(audience))
+                scored = []
+                for fid, d in docs.items():
+                    if d["AUD"] not in allow:
+                        continue
+                    if mode == "overlap":
+                        s = len(qtok & d["tok"])
+                    else:  # substr: 쿼리 토큰이 문서 본문에 부분문자열로 포함
+                        s = sum(1 for t in qtok if len(t) >= 2 and t in d["low"])
+                    if s > 0:
+                        scored.append((s, fid))
+                scored.sort(key=lambda x: -x[0])
+                return [fid for _, fid in scored[:nn]]
+
+            def rrf(dense_ids, sparse_ids, k=60):
+                sc = collections.defaultdict(float)
+                for rk, fid in enumerate(dense_ids, 1):
+                    sc[fid] += 1.0 / (k + rk)
+                for rk, fid in enumerate(sparse_ids, 1):
+                    sc[fid] += 1.0 / (k + rk)
+                return [fid for fid, _ in sorted(sc.items(), key=lambda x: -x[1])[:5]]
+
+            async def run(mode):
+                hit = set()
+                for r in retr:
+                    qn = normalize_query(r["q"])
+                    drows = await retrieve(conn, _embed_query(qn), r["audience"], limit=20)
+                    dids = [int(x["FAQ_ID"]) for x in drows]
+                    fused = rrf(dids, sparse_rank(qn, r["audience"], mode))
+                    for fid in fused:
+                        if fid in docs and row_matches(docs[fid], r["gold_ref"], qmap, tmap):
+                            hit.add(r["id"])
+                            break
+                return hit
+
+            base = set()
+            for r in retr:
+                qn = normalize_query(r["q"])
+                rows = await retrieve(conn, _embed_query(qn), r["audience"], limit=5)
+                for row in rows:
+                    if row_matches(row, r["gold_ref"], qmap, tmap):
+                        base.add(r["id"])
+                        break
+            ov = await run("overlap")
+            sub = await run("substr")
+            nn = len(retr)
+            print(f"  벡터only(정규화)   Hit@5 = {len(base)}/{nn} {len(base)/nn:.3f}")
+            print(f"  +sparse overlap    Hit@5 = {len(ov)}/{nn} {len(ov)/nn:.3f}  회복={sorted(ov - base)} 깨짐={sorted(base - ov)}")
+            print(f"  +sparse substr     Hit@5 = {len(sub)}/{nn} {len(sub)/nn:.3f}  회복={sorted(sub - base)} 깨짐={sorted(base - sub)}")
     finally:
         await conn.close()
 
