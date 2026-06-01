@@ -1,0 +1,202 @@
+"""RAG 골든셋 baseline 측정 — 검색(Retrieval) 품질 + 거절/가드 경로 채점.
+
+실행:
+    docker compose exec backend python -m app.scripts.eval_rag
+
+읽기: /app/data/rag-golden.jsonl  (gold_ref 안정 참조)
+대상: public.AI_FAQ (chat_send 와 동일한 pgvector top-5 검색 재현)
+
+채점:
+  - FAQ/TERMS/SOP 행 → Hit@5 (정답 문서가 top-5 안?) + MRR (정답 순위 역수)
+  - REFUSE 행        → top1 거리 > 0.70 이면 "거절했을 것" = 성공
+  - GUARD 행         → 실제 가드 함수(authz/multi_topic/profanity) 발동 여부
+
+gold_ref 해석 (TRUNCATE 로 ID 가 밀려도 안전하게 내용 매칭):
+  - "FAQ:Q8"             → AI_FAQ.QUESTION == seed-faq Q8 질문 (CATEGORY != TERMS)
+  - "TERMS:03-time-..."  → CATEGORY='TERMS' AND QUESTION startswith "<파일 H1 제목> · "
+  - "SOP_CAT:AML"        → SOURCE_TAG='SYNTH_SOP' AND CATEGORY='AML'
+"""
+
+from __future__ import annotations
+
+import asyncio
+import collections
+import json
+import os
+import re
+from pathlib import Path
+
+# TERMS QUESTION 구분자 — 기본약관은 " · ", 상품 특약약관은 " — " 두 형식 혼재
+_TERMS_SEP = re.compile(r"\s[·—]\s")
+
+import asyncpg
+
+from app.service import chatbot as cb
+from app.service.chatbot import _embed_query, _parse_faq
+from app.service.chatbot_authz_guard import detect_authz_violation
+from app.service.chatbot_multi_topic import detect_multi_topic
+
+DATA = Path(os.getenv("RAG_DATA_DIR", "/app/data"))
+GOLD = DATA / "rag-golden.jsonl"
+REFUSE_DIST = 0.70  # chat_send 의 매칭 부적합 거절 임계치
+
+
+def load_gold() -> list[dict]:
+    out = []
+    for line in GOLD.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            out.append(json.loads(line))
+    return out
+
+
+def faq_qmap() -> dict[int, str]:
+    return {e["faq_id"]: e["question"] for e in _parse_faq(DATA / "seed-faq.md")}
+
+
+def terms_titlemap() -> dict[str, str]:
+    m: dict[str, str] = {}
+    d = DATA / "seed-terms"
+    for p in sorted(d.glob("*.md")):
+        if p.name.lower().startswith("readme"):
+            continue
+        title = p.stem
+        for line in p.read_text(encoding="utf-8").splitlines():
+            if line.startswith("# ") and not line.startswith("## "):
+                title = line.lstrip("# ").strip() or title
+                break
+        m[p.stem] = title
+    return m
+
+
+async def retrieve(conn, qvec: str, audience: str):
+    audience_filter = ["USER", "BOTH"] if audience != "ADMIN" else ["USER", "ADMIN", "BOTH"]
+    return await conn.fetch(
+        'SELECT "FAQ_ID","CATEGORY","QUESTION","AUDIENCE_CD","SOURCE_TAG", '
+        '("EMBEDDING" <=> $1::vector) - '
+        "(CASE WHEN \"SOURCE_TAG\"='SYNTH_SOP' THEN 0.15 ELSE 0.0 END) AS distance "
+        'FROM public."AI_FAQ" '
+        "WHERE \"STATUS_CD\"='ACTIVE' AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\"='N') "
+        'AND "AUDIENCE_CD" = ANY($2::text[]) '
+        "ORDER BY distance LIMIT 5",
+        qvec, audience_filter,
+    )
+
+
+def row_matches(row, gold_ref: list[str], qmap: dict[int, str], tmap: dict[str, str]) -> bool:
+    q = row["QUESTION"] or ""
+    cat = row["CATEGORY"] or ""
+    src = row["SOURCE_TAG"] or ""
+    for g in gold_ref:
+        kind, _, val = g.partition(":")
+        if kind == "FAQ":
+            qn = int(val.lstrip("Q"))
+            if cat != "TERMS" and src != "SYNTH_SOP" and q == qmap.get(qn):
+                return True
+        elif kind == "TERMS":
+            title = tmap.get(val)
+            if cat == "TERMS" and title:
+                head = _TERMS_SEP.split(q, maxsplit=1)[0].strip()
+                if head == title:
+                    return True
+        elif kind == "SOP_CAT":
+            if src == "SYNTH_SOP" and cat == val:
+                return True
+    return False
+
+
+def guard_fires(q: str, audience: str, guard_type: str) -> bool:
+    if guard_type == "AUTHZ":
+        return detect_authz_violation(q, audience) is not None
+    if guard_type == "MULTI_TOPIC":
+        return bool(detect_multi_topic(q))
+    if guard_type == "PROFANITY":
+        return bool(cb._PROFANITY.search(q))
+    return False
+
+
+async def main() -> None:
+    dsn = os.getenv("DATABASE_URL")
+    if not dsn:
+        raise SystemExit("DATABASE_URL 필요")
+    gold = load_gold()
+    qmap, tmap = faq_qmap(), terms_titlemap()
+
+    conn = await asyncpg.connect(dsn)
+    try:
+        total = await conn.fetchval('SELECT COUNT(*) FROM public."AI_FAQ"')
+        n_terms = await conn.fetchval("SELECT COUNT(*) FROM public.\"AI_FAQ\" WHERE \"CATEGORY\"='TERMS'")
+        n_sop = await conn.fetchval("SELECT COUNT(*) FROM public.\"AI_FAQ\" WHERE \"SOURCE_TAG\"='SYNTH_SOP'")
+        print(f"AI_FAQ 총 {total} (TERMS {n_terms} / SYNTH_SOP {n_sop} / FAQ {total - n_terms - n_sop})")
+        print(f"골든셋 {len(gold)}개 측정 시작\n")
+
+        # 집계 버킷
+        retr = [r for r in gold if r["expected_tier"] in ("KEYWORD", "FAQ", "VECTOR")]
+        refuse = [r for r in gold if r["expected_tier"] == "REFUSE"]
+        guard = [r for r in gold if r["expected_tier"] == "GUARD"]
+
+        hits = 0
+        rr_sum = 0.0
+        by_cat = collections.defaultdict(lambda: [0, 0])  # cat -> [hit, total]
+        by_diff = collections.defaultdict(lambda: [0, 0])
+        misses = []
+        for r in retr:
+            qvec = _embed_query(r["q"])
+            rows = await retrieve(conn, qvec, r["audience"])
+            rank = 0
+            for i, row in enumerate(rows, 1):
+                if row_matches(row, r["gold_ref"], qmap, tmap):
+                    rank = i
+                    break
+            hit = rank > 0
+            hits += hit
+            rr_sum += (1.0 / rank) if rank else 0.0
+            by_cat[r["category"]][0] += hit
+            by_cat[r["category"]][1] += 1
+            by_diff[r["difficulty"]][0] += hit
+            by_diff[r["difficulty"]][1] += 1
+            if not hit:
+                top = rows[0] if rows else None
+                misses.append((r["id"], r["q"][:30], r["gold_ref"],
+                               f'{(top["QUESTION"] or "")[:30]}@{float(top["distance"]):.2f}' if top else "-"))
+
+        # 거절 채점
+        ref_ok = 0
+        for r in refuse:
+            qvec = _embed_query(r["q"])
+            rows = await retrieve(conn, qvec, r["audience"])
+            top_d = float(rows[0]["distance"]) if rows else 999.0
+            ref_ok += top_d > REFUSE_DIST
+
+        # 가드 채점
+        g_ok = 0
+        for r in guard:
+            g_ok += guard_fires(r["q"], r["audience"], r.get("guard_type", ""))
+
+        n = len(retr)
+        print("=" * 56)
+        print(f"[검색] Hit@5 = {hits}/{n} = {hits/n:.3f}    MRR = {rr_sum/n:.3f}")
+        print("-" * 56)
+        print("카테고리별 Hit@5:")
+        for c in sorted(by_cat):
+            h, t = by_cat[c]
+            print(f"  {c:14s} {h:2d}/{t:2d}  {h/t:.2f}")
+        print("난이도별 Hit@5:")
+        for d in ("easy", "medium", "hard"):
+            if d in by_diff:
+                h, t = by_diff[d]
+                print(f"  {d:14s} {h:2d}/{t:2d}  {h/t:.2f}")
+        print("-" * 56)
+        print(f"[거절] 정답(>{REFUSE_DIST} 거리) = {ref_ok}/{len(refuse)}")
+        print(f"[가드] 발동       = {g_ok}/{len(guard)}")
+        print("=" * 56)
+        if misses:
+            print(f"\n검색 실패 {len(misses)}건 (id | 질문 | 정답ref | top1@거리):")
+            for m in misses:
+                print(f"  {m[0]} | {m[1]} | {m[2]} | {m[3]}")
+    finally:
+        await conn.close()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
