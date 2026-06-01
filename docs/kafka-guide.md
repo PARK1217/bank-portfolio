@@ -664,6 +664,28 @@ await send_event(
 
 ### 9.3 어떻게 보여줄까
 
+#### 모니터링 도구 비교 (왜 provectus 를 골랐나)
+
+카프카 UI/모니터링 도구는 여러 개다. 우리가 쓴 `provectus/kafka-ui` 는 그중 가볍고 무료라
+가장 흔히 쓰는 걸 고른 것.
+
+| 도구 | 성격 | 무료 | 우리한테 |
+|---|---|---|---|
+| **Provectus Kafka UI** (선택) | 가벼운 웹 UI — 토픽/메시지/lag/컨슈머 | 완전 무료 | 컨테이너 1개·설정 2줄. 데모/포폴 최적 |
+| AKHQ | 비슷한 웹 UI, 권한관리 강함 | 무료 | 거의 동급, 설정 조금 더 |
+| Redpanda Console | UI 풍부 (구 Kowl) | 무료(일부 유료) | 좋지만 Redpanda 색이 강함 |
+| Confluent Control Center | 상용 끝판왕 (모니터링+알람+스키마) | 유료 | 오버스펙 + 돈 |
+| Conduktor | 상용 데스크탑/웹 | 부분 유료 | 데모엔 과함 |
+| Kafdrop | 아주 가벼운 옛날 UI | 무료 | 기능 적음, 관리 뜸함 |
+| **Prometheus + Grafana** | UI 아님 — 메트릭+대시보드+자동알람 | 무료 | 운영 정석. 구축 품 많이 듦 |
+
+핵심 구분: Provectus/AKHQ/Redpanda/Kafdrop 은 **"사람이 클릭해서 지금 상태를 보는 UI"** 라 서로
+대체재다. Prometheus+Grafana 는 결이 달라서 **메트릭을 시계열로 쌓고 자동 알람**(lag 1000 넘으면
+슬랙)을 거는 용도 — 실무에선 보통 **둘 다** 쓴다(평소 알람=Grafana, 깊이 보기=kafka-ui).
+
+provectus 를 고른 이유: 도입 비용 최소(컨테이너 1개+환경변수 2줄), 토픽·lag·DLQ 가시화 다 됨,
+완전 무료, 스크린샷 뽑기 좋음. 운영 단계로 가면 자동 알람 위해 Prometheus+Grafana 추가(실험 9).
+
 **옵션 1: Kafka UI (제일 쉬움 — 실제로 도입함, [`kafka-lab.md`](./kafka-lab.md) 실험 1)**
 
 ```yaml
