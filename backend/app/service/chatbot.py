@@ -36,6 +36,7 @@ from ..observability import get_tracer
 from .chatbot_actions import actions_for
 from .chatbot_authz_guard import detect_authz_violation
 from .chatbot_offscope_guard import detect_offscope
+from .chatbot_query_rewrite import normalize_query
 from .chatbot_cache import get_cached, put_cached
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_product_recommender import (
@@ -546,7 +547,10 @@ async def chat_send(
         retr.set_attribute("retrieval.top_k", 5)
         retr.set_attribute("session.id", session_id)
         retr.set_attribute("user.id", customer_no)
-        query_vec = _embed_query(message)
+        # 쿼리 재작성 (rag-lab 실험 4) — 음차("디에스알"→DSR)·구어·이모지 규칙 정규화 후
+        # 임베딩. LLM 재작성은 잘 맞던 질의를 흔들어 net 손해라 규칙 정규화만 적용.
+        rewritten = normalize_query(message)
+        query_vec = _embed_query(rewritten)
         # audience 분기 — USER 는 USER+BOTH, ADMIN 은 USER+ADMIN+BOTH 모두 검색
         # ADMIN 호출 시 SYNTH_SOP 청크에 distance 가산점(-0.15) 부여 — 합성 SOP 가
         # AI Hub 학술 청크보다 우선 검색되도록 (시연 톤 자연스러움).
@@ -695,7 +699,7 @@ async def chat_send(
                         '  "REWRITTEN_QUERY", "RETRIEVED_CONTEXT", "RESPONSE_TEXT", '
                         '  "CACHE_HIT_YN", "AUDIENCE_CD"'
                         ") VALUES ($1, $2, 'CHATBOT_RAG', 0, 0, $3, 'OK', $4, 'N', "
-                        "         $5, $6, $7, NULL, $8::jsonb, $9, 'Y', $10) "
+                        "         $5, $6, $7, $11, $8::jsonb, $9, 'Y', $10) "
                         'RETURNING "LLM_CALL_ID"',
                         llm_trace_id,
                         cached["model_name"],
@@ -707,6 +711,7 @@ async def chat_send(
                         cached["retrieved_context_json"],
                         cached["answer"],
                         audience,
+                        rewritten,
                     ))
             except Exception:
                 log.exception("llm_call_log_insert_failed", trace_id=llm_trace_id)
@@ -774,7 +779,7 @@ async def chat_send(
                                     '  "REWRITTEN_QUERY", "RETRIEVED_CONTEXT", "RESPONSE_TEXT", '
                                     '  "CACHE_HIT_YN", "AUDIENCE_CD"'
                                     ") VALUES ($1, $2, 'CHATBOT_RAG', $3, $4, $5, 'OK', $6, 'N', "
-                                    "         $7, $8, $9, NULL, $10::jsonb, $11, 'N', $12) "
+                                    "         $7, $8, $9, $13, $10::jsonb, $11, 'N', $12) "
                                     'RETURNING "LLM_CALL_ID"',
                                     llm_trace_id,
                                     usage_meta["model_name"],
@@ -788,6 +793,7 @@ async def chat_send(
                                     retrieved_ctx_json,
                                     llm_answer,
                                     audience,
+                                    rewritten,
                                 ))
                         except Exception:
                             log.exception("llm_call_log_insert_failed", trace_id=llm_trace_id)

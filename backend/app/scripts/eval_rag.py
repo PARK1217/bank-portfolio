@@ -235,6 +235,51 @@ async def main() -> None:
         if best:
             print(f"\n추천 임계값 = {best[0]:.2f} "
                   f"(정상 오거절 0 유지하며 OOD {best[1]}/{n_ood} 거절). 현재값 0.70 과 비교.")
+
+        # ---- 쿼리 재작성 비교 (REWRITE_EVAL=1 일 때만, LLM 호출로 느림) ----
+        if os.getenv("REWRITE_EVAL"):
+            from app.service.chatbot_query_rewrite import (
+                llm_rewrite_query, normalize_query,
+            )
+
+            async def _ident(q):
+                return q
+
+            async def _rule(q):
+                return normalize_query(q)
+
+            async def _score(transform):
+                hit_ids = set()
+                rr = 0.0
+                for r in retr:
+                    q = await transform(r["q"])
+                    rows = await retrieve(conn, _embed_query(q), r["audience"])
+                    for i, row in enumerate(rows, 1):
+                        if row_matches(row, r["gold_ref"], qmap, tmap):
+                            hit_ids.add(r["id"])
+                            rr += 1.0 / i
+                            break
+                return hit_ids, rr
+
+            nn = len(retr)
+            print("\n" + "=" * 56)
+            print(f"쿼리 재작성 비교 (검색 {nn}건)")
+            raw_set, raw_rr = await _score(_ident)
+            rule_set, rule_rr = await _score(_rule)
+            llm_set, llm_rr = await _score(llm_rewrite_query)
+            print(f"{'방식':<6} | {'Hit@5':>10} | {'MRR':>6}")
+            print(f"{'raw':<6} | {len(raw_set):>3}/{nn:<3} {len(raw_set)/nn:.3f} | {raw_rr/nn:.3f}")
+            print(f"{'rule':<6} | {len(rule_set):>3}/{nn:<3} {len(rule_set)/nn:.3f} | {rule_rr/nn:.3f}")
+            print(f"{'llm':<6} | {len(llm_set):>3}/{nn:<3} {len(llm_set)/nn:.3f} | {llm_rr/nn:.3f}")
+            print(f"rule 회복: {sorted(rule_set - raw_set)}  rule 깨짐: {sorted(raw_set - rule_set)}")
+            print(f"llm  회복: {sorted(llm_set - raw_set)}  llm  깨짐: {sorted(raw_set - llm_set)}")
+            # 미스였던 질문들의 LLM 재작성 예시
+            print("재작성 예시(원문 → LLM):")
+            for r in retr:
+                if r["id"] in (raw_set):
+                    continue
+                rw = await llm_rewrite_query(r["q"])
+                print(f"  {r['id']}: {r['q'][:30]}  →  {rw[:40]}")
     finally:
         await conn.close()
 
