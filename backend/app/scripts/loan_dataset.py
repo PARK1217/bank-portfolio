@@ -1,15 +1,18 @@
-"""대출 자동 승인 학습용 데이터셋 — UCI 실측 부도 데이터 2종.
+"""대출 자동 승인 학습용 데이터셋 — 실측 연체/부도 데이터 2종.
 
-가이드 §9.2.6 ML 대출 자동 승인. **피처 6개** — 모두 본 서비스에서 수집 가능한 항목.
+피처 6개 — 모두 본 서비스에서 수집 가능한 항목.
 
-학습셋 = **실제 부도 결과 라벨**만 사용 (P0 누수 해소):
-    - UCI German Credit (id=144, 1,000건) — good/bad credit 실측 라벨
-    - UCI Default of Credit Card Clients (id=350, 30,000건) — 다음달 부도 실측 라벨
+학습셋 = **실제 결과 라벨**만 사용 (합성 라벨 순환 누수 제거):
+    - UCI German Credit (id=144, 1,000건) — 대출 신청 good/bad credit 실측 라벨
+    - Give Me Some Credit (Kaggle, 150,000건) — 2년 내 심각한 연체(부도) 실측 라벨.
+      실제 월소득·부채비율·연체횟수를 담고 있어 우리 6피처에 카드 데이터보다 잘 맞는다.
 
-이전 버전은 합성 9,000건의 라벨을 같은 6피처 룰로 만들어(`generate_synthetic`)
-모델이 그 수식을 역산 → AUC 0.99 가 부풀려지는 **순환 누수**가 있었다(docs/ml-loan-guide.md §7).
-실측 부도 라벨로 바꾸면 AUC 가 현실적 0.7대로 내려간다(=누수 제거의 증거).
-`generate_synthetic` 은 그 교훈을 남기기 위해 보존하되 **학습에는 쓰지 않는다**.
+처음엔 합성 9,000건의 라벨을 같은 6피처 룰로 만들어(`generate_synthetic`) 모델이 그 수식을
+역산 → AUC 0.99 가 부풀려지는 순환 누수가 있었다. 실측 라벨로 바꾸니 AUC 가 0.86 으로
+내려갔다(누수 제거). 그 다음엔 대만 신용카드 부도(UCI 350)를 썼는데, 카드 한도로 연봉을,
+납입액으로 예금을 억지 추정해야 해서 도메인이 안 맞았다. Give Me Some Credit 으로 바꾸면
+월소득·부채비율이 원본에 그대로 있어 추정 억지가 deposit_balance 하나로 줄어든다.
+`generate_synthetic` 은 누수 사례 기록용으로만 남기고 학습에 쓰지 않는다.
 
 출력 스키마 (피처 6개 + 라벨 1개):
     credit_score        : int    300~950  — CREDIT_INFO_REPORT
@@ -23,8 +26,17 @@
 
 from __future__ import annotations
 
+import io
+import os
+import urllib.request
+
 import numpy as np
 import pandas as pd
+
+# Give Me Some Credit 원본(Kaggle 경진대회 cs-training.csv) 공개 미러 + 로컬 캐시.
+_GMSC_URL = "https://raw.githubusercontent.com/vivekkalyan/give-me-some-credit/master/cs-training.csv"
+_GMSC_CACHE = "/app/data/loan/cs-training.csv"
+_USD_KRW = 1300  # 달러 표기 소득을 한국 원화 스케일로 맞춤 (서빙 피처가 KRW 라 분포 정합용)
 
 
 # ---------------------------------------------------------------------------
@@ -106,74 +118,67 @@ def load_uci_german_credit() -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# UCI Default of Credit Card Clients — 30,000 행 (실측 부도 라벨)
+# Give Me Some Credit — 150,000 행 (실측 연체/부도 라벨)
 # ---------------------------------------------------------------------------
 
-def load_uci_credit_default() -> pd.DataFrame:
-    """UCI id=350 (Default of Credit Card Clients, 대만 30k) → 6피처 + 실측 부도 라벨.
+def _load_gmsc_raw() -> pd.DataFrame:
+    """cs-training.csv 로드 — 로컬 캐시 우선, 없으면 공개 미러에서 다운로드 후 캐시."""
+    if os.path.exists(_GMSC_CACHE):
+        return pd.read_csv(_GMSC_CACHE, index_col=0)
+    req = urllib.request.Request(_GMSC_URL, headers={"User-Agent": "Mozilla/5.0"})
+    data = urllib.request.urlopen(req, timeout=60).read()
+    os.makedirs(os.path.dirname(_GMSC_CACHE), exist_ok=True)
+    with open(_GMSC_CACHE, "wb") as f:
+        f.write(data)
+    return pd.read_csv(io.BytesIO(data), index_col=0)
 
-    원본은 카드 고객의 **다음 달 실제 부도 여부**가 라벨이다 — 합성 룰이 아닌
-    진짜 결과(outcome). 그래서 라벨이 우리 6피처로 결정론적으로 복원되지 않아
-    AUC 가 현실적 수준(~0.77)으로 나온다 (순환 누수 없음).
 
-    원본 컬럼 (X1~X23, Y):
-        X1     LIMIT_BAL  신용한도(NTD)
-        X6~X11 PAY_0..6   최근 6개월 상환상태 (-2~-1 정상, 0 리볼빙, 1~9 연체 개월)
-        X12~17 BILL_AMT   최근 6개월 청구액
-        X18~23 PAY_AMT    최근 6개월 실제 납입액
-        Y      default payment next month (1=부도 / 0=정상)
+def load_give_me_some_credit() -> pd.DataFrame:
+    """Give Me Some Credit (Kaggle 150k) → 6피처 + 실측 부도 라벨.
 
-    매핑은 **실제 납입 행동**에서 6피처를 유도 → 부도 결과와의 관계에 자연스런
-    불확실성이 남는다 (그래서 모델이 외울 수 없음).
+    라벨 `SeriousDlqin2yrs` = 2년 내 90일+ 심각한 연체 여부(실제 결과). 원본에 **실제 월소득·
+    부채비율·연체 횟수**가 있어 카드 데이터보다 우리 도메인(대출 연체)에 가깝다.
+    추정(proxy)이 필요한 건 deposit_balance 하나뿐 — 공개 신용데이터엔 예금잔액이 없어
+    월소득 몇 달치로 대신한다(나머지는 원본값 직접 사용).
+
+    원본 컬럼:
+        SeriousDlqin2yrs                      라벨 (1=심각연체 / 0=정상)
+        RevolvingUtilizationOfUnsecuredLines  무담보 한도 소진율
+        age, NumberOfDependents
+        NumberOfTime30-59 / 60-89 / 90DaysLate  구간별 연체 횟수
+        DebtRatio                             부채상환비율 (월부채/월소득)
+        MonthlyIncome                         월소득 (USD, ~20% 결측)
+        NumberOfOpenCreditLinesAndLoans       보유 신용/대출 건수
     """
-    from ucimlrepo import fetch_ucirepo
+    df_raw = _load_gmsc_raw()
 
-    raw = fetch_ucirepo(id=350)
-    X = raw.data.features.copy()
-    y = raw.data.targets.copy()
-    c = X.columns.tolist()  # ['X1', ..., 'X23']
-
-    limit_bal = pd.to_numeric(X[c[0]], errors="coerce").fillna(0)
-    pay = X[[c[5], c[6], c[7], c[8], c[9], c[10]]].apply(
-        pd.to_numeric, errors="coerce"
-    ).fillna(0)
-    bill = X[[c[11], c[12], c[13], c[14], c[15], c[16]]].apply(
-        pd.to_numeric, errors="coerce"
-    ).fillna(0)
-    payamt = X[[c[17], c[18], c[19], c[20], c[21], c[22]]].apply(
-        pd.to_numeric, errors="coerce"
-    ).fillna(0)
-
-    pay_pos = pay.clip(lower=0)
-    months_late_sum = pay_pos.sum(axis=1)      # 6개월 누적 연체 개월
-    max_late = pay_pos.max(axis=1)             # 최악 연체 개월
-    delinquent_months = (pay > 0).sum(axis=1)  # 6개월 중 연체 발생 개월수
-
-    NTD = 43  # NTD → KRW 환산(대략)
+    d30 = df_raw["NumberOfTime30-59DaysPastDueNotWorse"].clip(0, 20)
+    d60 = df_raw["NumberOfTime60-89DaysPastDueNotWorse"].clip(0, 20)
+    d90 = df_raw["NumberOfTimes90DaysLate"].clip(0, 20)
+    open_lines = df_raw["NumberOfOpenCreditLinesAndLoans"].clip(0, 60)
+    income_m = df_raw["MonthlyIncome"].fillna(df_raw["MonthlyIncome"].median()).clip(0, None)
+    util = df_raw["RevolvingUtilizationOfUnsecuredLines"].clip(0, 2)
+    debt = df_raw["DebtRatio"].clip(0, 5)
 
     df = pd.DataFrame()
-    # 연체 개월 → 일수 환산(×30), 연체 비율은 6개월 중 연체 개월 비율.
-    df["overdue_days_24m"] = (months_late_sum * 30).clip(0, 720).astype(int)
-    df["overdue_ratio"] = (delinquent_months / 6.0).round(3)
-    # 신용점수 — 연체 행동 + 한도 규모로 추정(실 납입행동 기반).
+    # 구간 연체 횟수 → 가중 일수 환산(30-59→45일, 60-89→75일, 90+→120일), 상한 720.
+    df["overdue_days_24m"] = (d30 * 45 + d60 * 75 + d90 * 120).clip(0, 720).astype(int)
+    # 연체 빈도 — 연체 건수 / 보유 신용건수.
+    df["overdue_ratio"] = ((d30 + d60 + d90) / (open_lines + 1)).clip(0, 1).round(3)
+    # 신용점수 — 연체 행동 + 한도 소진율에서 추정.
     df["credit_score"] = (
-        720 - months_late_sum * 18 - max_late * 22 + (limit_bal // 50_000) * 6
+        750 - d30 * 15 - d60 * 28 - d90 * 45 - util * 80
     ).clip(300, 950).astype(int)
-    # 예금잔액 proxy — 실제 납입액 평균(보유 유동성 신호) KRW 환산.
-    df["deposit_balance"] = (payamt.mean(axis=1) * NTD).round().astype(int)
-    # 연봉 proxy — 신용한도(소득 상관) × 환산 × 3.
-    df["annual_income"] = (limit_bal * NTD * 3).round().astype(int)
-    # 신청액 비율 proxy — 최근 청구액 / 한도(이용률).
-    util = bill[bill.columns[0]] / limit_bal.replace(0, np.nan)
-    df["request_ratio"] = util.fillna(1.0).clip(0.1, 5.0).round(3)
+    # 연봉 — 실제 월소득 × 12, KRW 스케일 환산(서빙 피처가 KRW). 극단 이상치 상한.
+    df["annual_income"] = (income_m * 12 * _USD_KRW).clip(0, 300_000_000).round().astype(int)
+    # 예금잔액 — 공개셋에 없어 월소득 3개월치를 유동성 proxy 로(유일한 추정 피처).
+    df["deposit_balance"] = (income_m * 3 * _USD_KRW).clip(0, 200_000_000).round().astype(int)
+    # 신청액 비율 — 부채상환비율(월부채/월소득)을 그대로.
+    df["request_ratio"] = debt.clip(0.1, 5.0).round(3)
 
-    # 라벨 — Y=1(부도) → 0(반려), Y=0(정상) → 1(승인).
-    target_col = y.columns[0]
-    df["label"] = (
-        pd.to_numeric(y[target_col], errors="coerce").fillna(0).astype(int) == 0
-    ).astype(int)
-
-    df["_source"] = "UCI_CREDIT_DEFAULT"
+    # 라벨 — SeriousDlqin2yrs=1(연체) → 0(반려), 0(정상) → 1(승인).
+    df["label"] = (df_raw["SeriousDlqin2yrs"].astype(int) == 0).astype(int)
+    df["_source"] = "GMSC"
     return df
 
 
@@ -286,14 +291,14 @@ def persona_sanity_set() -> pd.DataFrame:
 # ---------------------------------------------------------------------------
 
 def build_training_set(use_synthetic: bool = False, n_synthetic: int = 9000) -> pd.DataFrame:
-    """실측 부도 라벨 학습셋 = UCI German(1k) + UCI Credit Default(30k).
+    """실측 라벨 학습셋 = UCI German(1k) + Give Me Some Credit(150k).
 
     `use_synthetic=True` 면 옛 순환-합성 데이터도 섞는다(비교·재현용, 기본 False).
-    학습은 실측 라벨만 쓰는 게 P0 의 핵심.
+    학습은 실측 라벨만 쓴다.
     """
     german = load_uci_german_credit()
-    credit_default = load_uci_credit_default()
-    frames = [german, credit_default]
+    gmsc = load_give_me_some_credit()
+    frames = [german, gmsc]
     if use_synthetic:
         frames.append(generate_synthetic(n=n_synthetic))
     return pd.concat(frames, axis=0, ignore_index=True)

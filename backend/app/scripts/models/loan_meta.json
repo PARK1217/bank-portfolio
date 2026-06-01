@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "trained_rows": 31000,
+  "trained_rows": 151000,
   "feature_order": [
     "credit_score",
     "overdue_days_24m",
@@ -13,48 +13,48 @@
   "threshold_low": 0.3,
   "metrics": {
     "logistic": {
-      "auc": 0.7406546287534468,
-      "precision": 0.8626101913566975,
-      "recall": 0.8335757323914399,
-      "f1": 0.8478444632290786
+      "auc": 0.8282049836679,
+      "precision": 0.9700008021175904,
+      "recall": 0.859641016527457,
+      "f1": 0.911492585125026
     },
     "xgboost": {
-      "auc": 0.754486130224993,
-      "precision": 0.8237010027347311,
-      "recall": 0.9387076667359235,
-      "f1": 0.8774519324140609
+      "auc": 0.8569870363015399,
+      "precision": 0.9429151853732859,
+      "recall": 0.9898347254309579,
+      "f1": 0.9658054447719785
     }
   },
   "decision_distribution": {
     "logistic": {
-      "auto_approve_pct": 0.4,
-      "auto_reject_pct": 12.3,
-      "human_review_pct": 87.3,
-      "total": 6200
+      "auto_approve_pct": 0.9,
+      "auto_reject_pct": 7.7,
+      "human_review_pct": 91.4,
+      "total": 30200
     },
     "xgboost": {
-      "auto_approve_pct": 49.0,
-      "auto_reject_pct": 3.8,
-      "human_review_pct": 47.2,
-      "total": 6200
+      "auto_approve_pct": 88.3,
+      "auto_reject_pct": 0.4,
+      "human_review_pct": 11.3,
+      "total": 30200
     }
   },
   "feature_importances": {
-    "credit_score": 0.3118147552013397,
-    "overdue_days_24m": 0.4369637370109558,
-    "overdue_ratio": 0.06630724668502808,
-    "deposit_balance": 0.07785139232873917,
-    "annual_income": 0.0415223129093647,
-    "request_ratio": 0.06554057449102402
+    "credit_score": 0.7065468430519104,
+    "overdue_days_24m": 0.11798720806837082,
+    "overdue_ratio": 0.057532235980033875,
+    "deposit_balance": 0.04090844839811325,
+    "annual_income": 0.029254961758852005,
+    "request_ratio": 0.04777031019330025
   },
-  "data_source": "UCI German Credit(144) + UCI Default of Credit Card Clients(350) — 실측 부도 라벨",
+  "data_source": "UCI German Credit(144) + Give Me Some Credit(Kaggle 150k) — 실측 연체/부도 라벨",
   "shap_global": {
-    "credit_score": 0.5347476005554199,
-    "overdue_days_24m": 0.3595488667488098,
-    "overdue_ratio": 0.04979892820119858,
-    "deposit_balance": 0.279283732175827,
-    "annual_income": 0.08726198971271515,
-    "request_ratio": 0.19306813180446625
+    "credit_score": 1.1151634454727173,
+    "overdue_days_24m": 0.1504785716533661,
+    "overdue_ratio": 0.18633316457271576,
+    "deposit_balance": 0.15984223783016205,
+    "annual_income": 0.08144739270210266,
+    "request_ratio": 0.1806657314300537
   },
-  "shap_base_value": 1.2694178819656372
+  "shap_base_value": 2.7134599685668945
 }

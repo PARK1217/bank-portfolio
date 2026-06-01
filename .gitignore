@@ -198,6 +198,9 @@ data/admin-sop/json/
 # ML 모델 weights — 재학습 가능, 큰 binary
 data/*.pkl
 
+# 대출 학습용 외부 공개 데이터 캐시 (Give Me Some Credit, 다운로드 재현 가능)
+data/loan/
+
 # Claude Code IDE 세팅 — 로컬 전용
 .claude/
 

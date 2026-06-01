@@ -82,7 +82,7 @@ def main() -> None:
     print("대출 자동 승인 모델 학습 — 가이드 §9.2.6 (6개 피처)")
     print("=" * 70)
 
-    print("\n[1] 실측 부도 데이터 로드 (UCI German 1k + Credit Default 30k)")
+    print("\n[1] 실측 데이터 로드 (UCI German 1k + Give Me Some Credit 150k)")
     df = build_training_set()
     print(f"  총 행 수: {len(df)}")
     print(f"  소스 분포: {df['_source'].value_counts().to_dict()}")
@@ -183,7 +183,7 @@ def main() -> None:
         "feature_importances": {
             f: float(i) for f, i in zip(FEATURES, xgb.feature_importances_)
         },
-        "data_source": "UCI German Credit(144) + UCI Default of Credit Card Clients(350) — 실측 부도 라벨",
+        "data_source": "UCI German Credit(144) + Give Me Some Credit(Kaggle 150k) — 실측 연체/부도 라벨",
         "shap_global": shap_global,
         "shap_base_value": base_value,
     }
