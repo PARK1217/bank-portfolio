@@ -29,6 +29,7 @@ import pandas as pd
 import structlog
 
 from ..db import get_pool
+from ..scripts.loan_dataset import compute_credit_score
 
 log = structlog.get_logger("loan_decision")
 
@@ -200,20 +201,9 @@ async def extract_features(application_id: int) -> dict:
     overdue_cnt = int(repay_stats["overdue_cnt"] or 0) + overdue_schedule
     overdue_ratio = round(overdue_cnt / total_cnt, 3) if total_cnt > 0 else 0.0
 
-    # 신용점수 추정 (CREDIT_INFO_REPORT 실연동 전 임시 룰).
-    base = {"VIP": 800, "GENERAL": 680, "MINOR": 400}.get(
-        row["grade_cd"], 680
-    )
-    credit_score = max(
-        300,
-        min(
-            950,
-            base
-            - overdue_days_24m * 1
-            + (annual_income // 10_000_000) * 5
-            - (overdue_cnt * 10),
-        ),
-    )
+    # 신용점수 — 학습과 동일한 공유 공식(연체·소득)으로 계산해 train/serve skew 제거.
+    # (이전엔 등급 base 기반이라 학습 분포와 어긋났음 — docs/ml-loan-guide.md §7 누수 3)
+    credit_score = int(compute_credit_score(overdue_days_24m, overdue_ratio, annual_income))
 
     # 권장 한도 = credit_score × 10만 / request_ratio = 신청 / 권장
     recommended_limit = max(credit_score * 100_000, 1)

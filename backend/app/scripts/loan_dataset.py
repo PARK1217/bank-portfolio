@@ -39,6 +39,28 @@ _GMSC_CACHE = "/app/data/loan/cs-training.csv"
 _USD_KRW = 1300  # 달러 표기 소득을 한국 원화 스케일로 맞춤 (서빙 피처가 KRW 라 분포 정합용)
 
 
+def compute_credit_score(overdue_days_24m, overdue_ratio, annual_income):
+    """credit_score 단일 공식 — train/serve skew 제거.
+
+    학습(loan_dataset)·서빙(loan_decision.extract_features) 양쪽이 **이 함수 하나**를
+    같은 입력으로 호출한다. 입력은 두 곳에서 동일하게 계산되는 피처만 사용:
+        overdue_days_24m  : 24개월 누적 연체일수
+        overdue_ratio     : 연체 비율 [0,1]
+        annual_income     : 연봉(KRW)
+    이전엔 학습(연체·한도소진 기반)과 서빙(등급 base 기반)이 다른 공식이라, 모델이 가장
+    의존하는 피처가 양쪽에서 다른 의미였다(docs/ml-loan-guide.md §7 누수 3).
+
+    스칼라/pandas Series 모두 동작 (np.clip 벡터화).
+    """
+    score = (
+        720
+        - overdue_days_24m * 0.45
+        - overdue_ratio * 180
+        + (annual_income / 10_000_000) * 8
+    )
+    return np.clip(score, 300, 950)
+
+
 # ---------------------------------------------------------------------------
 # UCI German Credit — 1,000 행
 # ---------------------------------------------------------------------------
@@ -57,21 +79,6 @@ def load_uci_german_credit() -> pd.DataFrame:
         return cols[i - 1] if i - 1 < len(cols) else cols[0]
 
     df = pd.DataFrame()
-
-    # 신용점수 — 신용이력 + 저축 + 계좌상태 가중합.
-    history_score = X[col(3)].map(
-        {"A30": 50, "A31": 70, "A32": 60, "A33": 30, "A34": 20}
-    ).fillna(50)
-    savings_score = X[col(6)].map(
-        {"A61": 30, "A62": 45, "A63": 60, "A64": 80, "A65": 70}
-    ).fillna(40)
-    account_score = X[col(1)].map(
-        {"A11": 30, "A12": 50, "A13": 70, "A14": 60}
-    ).fillna(40)
-    df["credit_score"] = (
-        (history_score * 4 + savings_score * 3 + account_score * 3 + 400)
-        .round().clip(300, 950).astype(int)
-    )
 
     # 연체일수 — 신용이력에서 추정.
     overdue_map = {"A30": 0, "A31": 0, "A32": 5, "A33": 45, "A34": 90}
@@ -103,6 +110,11 @@ def load_uci_german_credit() -> pd.DataFrame:
         "A174": 1.5,   # 고숙련·간부
     }).fillna(1.0)
     df["annual_income"] = (employment_income * job_multiplier).round().astype(int)
+
+    # 신용점수 — 공유 공식(연체·소득)으로 통일 (서빙과 동일, skew 제거).
+    df["credit_score"] = compute_credit_score(
+        df["overdue_days_24m"], df["overdue_ratio"], df["annual_income"]
+    ).round().astype(int)
 
     # 신청금액 비율 — 신용액(DM→KRW) / 권장한도(신용점수×10만 추정).
     credit_amt = pd.to_numeric(X[col(5)], errors="coerce").fillna(2000) * 700
@@ -165,12 +177,12 @@ def load_give_me_some_credit() -> pd.DataFrame:
     df["overdue_days_24m"] = (d30 * 45 + d60 * 75 + d90 * 120).clip(0, 720).astype(int)
     # 연체 빈도 — 연체 건수 / 보유 신용건수.
     df["overdue_ratio"] = ((d30 + d60 + d90) / (open_lines + 1)).clip(0, 1).round(3)
-    # 신용점수 — 연체 행동 + 한도 소진율에서 추정.
-    df["credit_score"] = (
-        750 - d30 * 15 - d60 * 28 - d90 * 45 - util * 80
-    ).clip(300, 950).astype(int)
     # 연봉 — 실제 월소득 × 12, KRW 스케일 환산(서빙 피처가 KRW). 극단 이상치 상한.
     df["annual_income"] = (income_m * 12 * _USD_KRW).clip(0, 300_000_000).round().astype(int)
+    # 신용점수 — 공유 공식(연체·소득)으로 통일 (서빙과 동일, skew 제거).
+    df["credit_score"] = compute_credit_score(
+        df["overdue_days_24m"], df["overdue_ratio"], df["annual_income"]
+    ).round().astype(int)
     # 예금잔액 — 공개셋에 없어 월소득 3개월치를 유동성 proxy 로(유일한 추정 피처).
     df["deposit_balance"] = (income_m * 3 * _USD_KRW).clip(0, 200_000_000).round().astype(int)
     # 신청액 비율 — 부채상환비율(월부채/월소득)을 그대로.

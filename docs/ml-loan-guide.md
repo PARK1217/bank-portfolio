@@ -236,16 +236,17 @@ ML 시스템은 항상 **"학습(offline)" 과 "추론(online)" 두 파이프라
 
 추론 때 우리 DB 에서 **직접 집계**한다 (`loan_decision.py:extract_features`).
 
-| 피처 | 뜻 | 추론 시 출처 | importance(GMSC) |
+| 피처 | 뜻 | 추론 시 출처 | importance |
 |---|---|---|---|
-| `credit_score` | 신용점수 300~950 | grade(VIP/GENERAL/MINOR) base + 연봉가산 − 연체차감 (임시 룰) | **0.707** (최강) |
-| `overdue_days_24m` | 24개월 누적 연체일수 | LOAN_REPAY_HISTORY.OVERDUE_DAYS 합 + OVERDUE 스케줄×30 | 0.118 |
-| `overdue_ratio` | 연체회차/총회차 | LOAN_REPAY_HISTORY 비율 | 0.058 |
-| `request_ratio` | 신청액 / 권장한도 | DESIRED_AMOUNT / (credit_score×10만) | 0.048 |
-| `deposit_balance` | 예금잔액 합 | ACCOUNT.BALANCE 양수 합 (마통 음수 제외) | 0.041 |
-| `annual_income` | 연봉(KRW) | INDIVIDUAL_PARTY.ANNUAL_INCOME | 0.029 |
+| `overdue_days_24m` | 24개월 누적 연체일수 | LOAN_REPAY_HISTORY.OVERDUE_DAYS 합 + OVERDUE 스케줄×30 | **0.871** (최강) |
+| `credit_score` | 신용점수 300~950 | `compute_credit_score(연체·소득)` 공유 공식 | 0.032 |
+| `request_ratio` | 신청액 / 권장한도 | DESIRED_AMOUNT / (credit_score×10만) | 0.030 |
+| `deposit_balance` | 예금잔액 합 | ACCOUNT.BALANCE 양수 합 (마통 음수 제외) | 0.028 |
+| `overdue_ratio` | 연체회차/총회차 | LOAN_REPAY_HISTORY 비율 | 0.021 |
+| `annual_income` | 연봉(KRW) | INDIVIDUAL_PARTY.ANNUAL_INCOME | 0.019 |
 
-> 합성 데이터일 땐 `overdue_ratio` 가 importance 0.000 이었다(7장 누수 2 — `overdue_days` 와 공선성). 실측 데이터에선 0.058 로 살아남.
+> credit_score skew 를 공유 공식으로 제거한 뒤(7장 누수 3) credit_score 는 연체·소득의 함수가
+> 되어 importance 0.707→0.032 로 떨어지고, 일관 계산되는 `overdue_days_24m` 가 0.871 로 주도한다.
 
 ### 5.4 임계값이 두 개인 이유 — HITL(사람 개입)
 
@@ -261,7 +262,7 @@ ML 시스템은 항상 **"학습(offline)" 과 "추론(online)" 두 파이프라
 - 두 칸막이면 **확실한 양 끝만 자동화**하고 **가운데 회색지대는 사람에게** 넘긴다.
 - 이게 **HITL (Human-in-the-Loop)**. 금융 대출에서 거의 필수다(9장).
 
-실측 분포(XGBoost, GMSC): 자동승인 88.3% / 자동반려 0.4% / **사람검토 11.3%**.
+실측 분포(XGBoost, GMSC, 보정 후): 자동승인 89.4% / 자동반려 0.2% / **사람검토 10.4%**.
 → 약 89% 자동 처리. 단 GMSC 가 93% 정상이라 자동반려가 거의 안 나오는 게 한계(10.4·13장 P1).
 
 ---
@@ -337,9 +338,9 @@ train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)  # line 95
 > | 1차 | 합성 9k (라벨=6피처 룰) | 0.9903 | 순환 누수 — 모델이 라벨 만든 수식을 외움 |
 > | 2차 | 대만 카드부도 30k | 0.7545 | 실측 라벨로 누수 제거. 단 카드→대출 도메인 안 맞음(연봉=한도 억지) |
 > | 3차 | **Give Me Some Credit 150k** | **0.857** | 대출 연체 + 실제 월소득·부채비율. 추정은 deposit 하나만 |
+> | 3차+ | GMSC + credit_score skew 제거 | **0.818** | 누수 3 해소 — 서빙 전용 신호 빼니 정직한 실력 |
 >
-> overdue_ratio importance 도 0.000(합성, 공선성) → 0.058(실측)로 살아남.
-> 아래 누수 1·2 는 왜 그게 문제였는지 기록.
+> 아래 누수 1·2 는 왜 그게 문제였는지 기록(누수 3 은 별도 섹션).
 
 ### 누수 1: 합성 라벨 순환 — "정답지 보고 시험"
 
@@ -369,16 +370,27 @@ label = (sigmoid(logit) > 0.5)
 (multicollinearity) 사례. "중요도 0 = 쓸모없는 피처" 가 아니라 "다른 피처와 정보가 겹쳐서
 모델이 안 골랐다" 로 읽어야 정확하다.
 
-### 누수 3: credit_score train/serve skew — "재료를 다르게 만든다" (미해결)
+### 누수 3: credit_score train/serve skew — "재료를 다르게 만든다" — ✅ 해소됨
 
-- **학습 때**: `credit_score` 를 GMSC 연체 행동(구간 연체 횟수·한도 소진율)에서 유도.
-- **추론 때**: `credit_score` 를 grade(VIP=800/GENERAL=680/MINOR=400) base 에
-  연봉가산·연체차감한 **전혀 다른 룰**로 생성(`loan_decision.py:123-135`).
+(이전) credit_score 가 세 군데서 **다른 공식**으로 만들어졌다: German 학습(이력·저축 가중합),
+GMSC 학습(연체·한도소진), 서빙(등급 base + 소득가산). 모델은 학습 분포를 기대하는데 서빙 땐
+등급 기반 값이 들어가 의미가 달랐다. 게다가 credit_score 가 importance 0.707 로 **가장 중요한
+피처**라 가장 큰 재료에서 어긋났다.
 
-같은 이름의 피처인데 **학습 분포와 추론 분포가 다르다**. 이걸 **train/serve skew**
-(학습-서빙 왜곡)라 한다. 모델은 학습 때 본 분포를 기대하는데 추론 때 다른 분포가
-들어오면 점수가 엉뚱해질 수 있다. 게다가 `credit_score` 는 importance 0.707 로 **가장 중요한
-피처** → 가장 중요한 재료에서 skew 가 난다는 게 특히 위험. (P1 — 학습/추론 피처 파이프라인 통일 필요)
+확인 실험(피처셋만 바꿔 학습):
+
+| 처리 | AUC | credit_score importance |
+|---|---|---|
+| skew 있는 credit_score | 0.857 | 0.707 |
+| credit_score 제거(5피처) | 0.818 | — |
+| **공유 공식으로 통일** | **0.818** | 0.03 |
+
+0.857 의 일부는 **서빙에서 재현 불가능한 학습 전용 신호**(GMSC 의 구간 연체·한도소진)였다.
+서빙엔 그 정보가 없으니 진짜 실력은 0.818 쪽이다. **해소**: `compute_credit_score(overdue_days,
+overdue_ratio, annual_income)` 단일 함수를 만들어 학습 두 로더 + 서빙(`extract_features`)이
+**같은 입력으로 같이 호출**(`loan_dataset.py`). credit_score 는 연체·소득의 함수가 되어
+redundant(importance 0.03)지만 train=serve 가 일치한다. AUC 가 0.857→0.818 로 내려간 게
+정직해진 결과.
 
 ### 누수 4: 도메인 차이 — 외국 데이터 vs 한국 (미해결)
 
@@ -391,7 +403,7 @@ label = (sigmoid(logit) > 0.5)
 |---|---|---|
 | 1. 합성 라벨 순환 | 라벨을 피처 룰로 만들고 그 피처로 학습 | ✅ 실측 라벨로 해소 |
 | 2. overdue_ratio 공선성 | days/720 과 종속 → importance 0 | ✅ 실측 데이터로 해소 |
-| 3. credit_score skew | 학습 룰 ≠ 추론 룰 | 미해결 (P1) |
+| 3. credit_score skew | 학습 룰 ≠ 추론 룰 | ✅ 공유 공식으로 통일 (AUC 0.857→0.818 정직화) |
 | 4. 도메인 차 | 독일·미국 데이터, 한국 아님 | 미해결 (한국 데이터 없음) |
 
 ---
@@ -428,7 +440,7 @@ docstring(line 15)엔 "ML_MODEL_REGISTRY 에서 로드" 라고 적혀 있지만 
 XGBoost 의 `predict_proba` 는 순위는 잘 매겨도(AUC 높음) 확률값 자체가 안 맞을 수 있다.
 "0.85" 가 진짜 "85% 우량" 인지 보장이 없으면 임계값이 임의 칸막이일 뿐이다. Isotonic
 보정맵을 학습해 추론 점수에 적용하고, 보정 전/후를 측정했다(10.1). 결과: GMSC(15만)에선
-**이미 잘 보정돼 있었다**(ECE 0.0032→0.0030, 신뢰성 곡선이 대각선에 붙음). 그래도 보정맵을
+**이미 잘 보정돼 있었다**(ECE 0.0039→0.0020, 신뢰성 곡선이 대각선에 붙음). 그래도 보정맵을
 배포한 건 (1) "0.85≈85%" 를 측정으로 입증해 임계값을 정당화하고, (2) 미래 재학습·드리프트
 때 어긋나면 잡아주는 안전망 + 지표 추적을 위해서.
 
@@ -443,7 +455,7 @@ XGBoost 는 블랙박스라 "왜 김연체가 거절됐나?" 에 답하려면 �
   `{feature,label,value,shap,direction}` 로 계산 → `AI_LOAN_DECISION.REASONS_JSON`(db/29) 영구화.
 - **노출**: `admin_loan` predict/decisions/review-queue 응답에 `reasons` 동봉 →
   `frontend-admin` 상세 화면 **"판단 근거(SHAP)" 카드**(승인쪽 초록 / 반려쪽 빨강 막대).
-- 실측 예: 신청 20013 score 0.123 → AUTO_REJECT, 사유 전부 반려쪽(신용점수 −2.42·예치잔액 −1.03·연소득 −0.58·연체일수 −0.50).
+- 실측 예: 신청 20013 score 0.21 → AUTO_REJECT, 사유 전부 반려쪽(신용점수 −3.05·예치잔액 −1.31·연소득 −0.25·연체일수 −0.15).
 - shap 미설치·비트리 모델이면 빈 사유로 graceful degrade. 기존 결정은
   `scripts/backfill_loan_reasons.py` 로 소급 채움(재학습 후 재실행하면 새 모델 기준 갱신).
 
@@ -506,9 +518,9 @@ adverse action notice, 한국 신용정보법 맥락). "AI 가 그랬어요" 는
   최종 score. **SHAP 사유는 raw 모델 그대로**(보정은 단조 변환이라 순위·기여도 불변, 확률값만).
 - 측정: **Brier**(낮을수록 좋음), **ECE**(bin 별 |예측−실제| 가중평균), 신뢰성 곡선.
 
-**결과**: GMSC(15만)에선 raw 가 **이미 잘 보정**돼 있었다 — ECE 0.0032 → 0.0030,
-Brier 0.0509 → 0.0509(변화 거의 없음), 신뢰성 곡선이 대각선에 붙음(예측 0.87 → 실제 0.866,
-예측 0.973 → 실제 0.972). "XGBoost 는 보정 엉망" 이 늘 맞는 건 아니고 데이터가 많으면
+**결과**: GMSC(15만)에선 raw 가 **이미 잘 보정**돼 있었다 — ECE 0.0039 → 0.0020,
+Brier 0.0520 → 0.0520(변화 거의 없음), 신뢰성 곡선이 대각선에 붙음(예측 0.861 → 실제 0.856,
+예측 0.970 → 실제 0.970). "XGBoost 는 보정 엉망" 이 늘 맞는 건 아니고 데이터가 많으면
 괜찮은 경우도 있다. 그래도 보정맵을 배포한 이유: "0.85≈85%" 를 **수치로 입증**해 임계값을
 정당화 + 미래 데이터 변하면 어긋남을 잡는 안전망 + ECE 지표 추적.
 
@@ -627,7 +639,7 @@ XGBoost `scale_pos_weight = (반려수/승인수)` 설정, 또는 평가지표�
 | **P0** | 실측 라벨로 재학습 | 누수 1·2 해소 = 신뢰성의 근본 | ✅ 완료 (Give Me Some Credit 150k, AUC 0.99→0.86) |
 | **P0** | SHAP 거절 사유 설명 | 규제 준수(거절 사유 고지) | ✅ 완료 (전역 meta + 건별 REASONS_JSON + 프론트 카드) |
 | **P1** | 확률 캘리브레이션 | 임계값 정당화 | ✅ 완료 (Isotonic, ECE 0.003 — 이미 잘 보정 확인) |
-| **P1** | credit_score 학습/추론 통일 | skew 제거(누수 3) | 다음 — 피처 파이프라인 공유 |
+| **P1** | credit_score 학습/추론 통일 | skew 제거(누수 3) | ✅ 완료 (compute_credit_score 공유, AUC 0.857→0.818 정직화) |
 | **P1** | 임계값 재튜닝 + 불균형 보정 | 자동반려 0.4%뿐(부도 놓침) | 다음 — GMSC 가 93% 정상이라 모델이 거의 다 승인. scale_pos_weight·비용기반 임계값 |
 | **P2** | 레지스트리 실제 로드 | 코드 배포 없이 모델 교체 | loan_decision 수정 |
 | **P2** | PSI 드리프트 대시보드 | 운영 성숙도 | observability 화면 확장 |
@@ -640,8 +652,8 @@ XGBoost `scale_pos_weight = (반려수/승인수)` 설정, 또는 평가지표�
 정형 신용 데이터라 딥러닝 대신 XGBoost, 해석이 필요해 로지스틱도 베이스라인으로 비교.
 확실한 건은 자동 승인/반려, 회색지대는 사람 심사(HITL). 모든 결정을 `AI_LOAN_DECISION` 에
 임계값까지 스냅샷해 감사 추적. 합성 라벨로 시작했다 누수를 발견해 실측 데이터(GMSC)로
-재학습(AUC 0.99→0.86), SHAP 으로 거절 사유까지 붙임. 남은 건 캘리브레이션·credit_score
-skew·임계값 재튜닝.
+재학습, credit_score skew 까지 제거해 AUC 0.99→0.82 로 정직해짐. SHAP 으로 거절 사유,
+Isotonic 으로 확률 보정까지 붙임. 남은 건 임계값·불균형 재튜닝.
 
 ---
 

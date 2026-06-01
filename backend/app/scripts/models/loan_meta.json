@@ -13,117 +13,111 @@
   "threshold_low": 0.3,
   "metrics": {
     "logistic": {
-      "auc": 0.8282049836679,
-      "precision": 0.9700008021175904,
-      "recall": 0.859641016527457,
-      "f1": 0.911492585125026
+      "auc": 0.7955680390851615,
+      "precision": 0.9668195306177502,
+      "recall": 0.8917007286298205,
+      "f1": 0.9277420309148732
     },
     "xgboost": {
-      "auc": 0.8569870363015399,
-      "precision": 0.9429151853732859,
-      "recall": 0.9898347254309579,
-      "f1": 0.9658054447719785
+      "auc": 0.8174987424433647,
+      "precision": 0.9413571910871034,
+      "recall": 0.9910431846454594,
+      "f1": 0.965561423253398
     }
   },
   "decision_distribution": {
     "logistic": {
-      "auto_approve_pct": 0.9,
-      "auto_reject_pct": 7.7,
-      "human_review_pct": 91.4,
+      "auto_approve_pct": 0.0,
+      "auto_reject_pct": 7.1,
+      "human_review_pct": 92.9,
       "total": 30200
     },
     "xgboost": {
-      "auto_approve_pct": 88.3,
+      "auto_approve_pct": 89.0,
       "auto_reject_pct": 0.4,
-      "human_review_pct": 11.3,
+      "human_review_pct": 10.6,
       "total": 30200
     },
     "xgboost_calibrated": {
-      "auto_approve_pct": 88.9,
+      "auto_approve_pct": 89.4,
       "auto_reject_pct": 0.2,
-      "human_review_pct": 11.0,
+      "human_review_pct": 10.4,
       "total": 30200
     }
   },
   "feature_importances": {
-    "credit_score": 0.7065468430519104,
-    "overdue_days_24m": 0.11798720806837082,
-    "overdue_ratio": 0.057532235980033875,
-    "deposit_balance": 0.04090844839811325,
-    "annual_income": 0.029254961758852005,
-    "request_ratio": 0.04777031019330025
+    "credit_score": 0.032158832997083664,
+    "overdue_days_24m": 0.8709869384765625,
+    "overdue_ratio": 0.02056758850812912,
+    "deposit_balance": 0.027597690001130104,
+    "annual_income": 0.018599582836031914,
+    "request_ratio": 0.030089443549513817
   },
   "data_source": "UCI German Credit(144) + Give Me Some Credit(Kaggle 150k) — 실측 연체/부도 라벨",
   "shap_global": {
-    "credit_score": 1.1151634454727173,
-    "overdue_days_24m": 0.1504785716533661,
-    "overdue_ratio": 0.18633316457271576,
-    "deposit_balance": 0.15984223783016205,
-    "annual_income": 0.08144739270210266,
-    "request_ratio": 0.1806657314300537
+    "credit_score": 0.22378045320510864,
+    "overdue_days_24m": 0.7680588364601135,
+    "overdue_ratio": 0.10232638567686081,
+    "deposit_balance": 0.45089539885520935,
+    "annual_income": 0.09739349037408829,
+    "request_ratio": 0.2415437400341034
   },
-  "shap_base_value": 2.7134599685668945,
+  "shap_base_value": 2.7000234127044678,
   "calibration": {
     "method": "isotonic",
     "applied_at_inference": true,
-    "brier_raw": 0.0509,
-    "brier_calibrated": 0.0509,
-    "ece_raw": 0.0032,
-    "ece_calibrated": 0.003,
+    "brier_raw": 0.052,
+    "brier_calibrated": 0.052,
+    "ece_raw": 0.0039,
+    "ece_calibrated": 0.002,
     "reliability_calibrated": [
       {
-        "bin": "0.1-0.2",
-        "pred_mean": 0.1308,
-        "actual_rate": 0.5,
-        "count": 2
-      },
-      {
         "bin": "0.2-0.3",
-        "pred_mean": 0.2044,
-        "actual_rate": 0.3409,
-        "count": 44
+        "pred_mean": 0.2188,
+        "actual_rate": 0.3968,
+        "count": 63
       },
       {
         "bin": "0.3-0.4",
-        "pred_mean": 0.3612,
-        "actual_rate": 0.3351,
-        "count": 185
+        "pred_mean": 0.3681,
+        "actual_rate": 0.3293,
+        "count": 167
       },
       {
         "bin": "0.4-0.5",
-        "pred_mean": 0.4631,
-        "actual_rate": 0.4382,
-        "count": 356
+        "pred_mean": 0.478,
+        "actual_rate": 0.4846,
+        "count": 260
       },
       {
         "bin": "0.5-0.6",
-        "pred_mean": 0.5515,
-        "actual_rate": 0.59,
-        "count": 639
+        "pred_mean": 0.5432,
+        "actual_rate": 0.5224,
+        "count": 536
       },
       {
         "bin": "0.6-0.7",
-        "pred_mean": 0.6675,
-        "actual_rate": 0.6726,
-        "count": 785
+        "pred_mean": 0.6521,
+        "actual_rate": 0.6656,
+        "count": 625
       },
       {
         "bin": "0.7-0.8",
-        "pred_mean": 0.7552,
-        "actual_rate": 0.7714,
-        "count": 910
+        "pred_mean": 0.7322,
+        "actual_rate": 0.7391,
+        "count": 847
       },
       {
         "bin": "0.8-0.9",
-        "pred_mean": 0.8702,
-        "actual_rate": 0.8657,
-        "count": 2174
+        "pred_mean": 0.8613,
+        "actual_rate": 0.8562,
+        "count": 2323
       },
       {
         "bin": "0.9-1.0",
-        "pred_mean": 0.9731,
-        "actual_rate": 0.9724,
-        "count": 25105
+        "pred_mean": 0.9699,
+        "actual_rate": 0.97,
+        "count": 25379
       }
     ]
   }
