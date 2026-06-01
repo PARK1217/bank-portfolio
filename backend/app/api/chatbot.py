@@ -39,7 +39,11 @@ from ..service.chatbot import (
     search_terms,
 )
 from ..service.chatbot_feedback import submit_feedback_db
-from ..service.chatbot_redact import redact_assistant_message, redact_source_detail
+from ..service.chatbot_redact import (
+    redact_assistant_message,
+    redact_for_user,
+    redact_source_detail,
+)
 from ..service.chatbot_suggestions import list_personalized_suggestions
 from ..service.token import TokenService
 
@@ -153,6 +157,13 @@ async def get_sessions_list(
     user: CurrentCustomer = Depends(current_customer),
 ) -> dict:
     items = await list_sessions(user.customer_no, q=q)
+    # USER history 화면 미리보기 본문에도 내부 코드 정리 (응답·detail 과 일관).
+    # list_sessions 반환 키는 last_message_snippet / first_user_snippet.
+    for it in items:
+        if it.get("last_message_snippet"):
+            it["last_message_snippet"] = redact_for_user(it["last_message_snippet"])
+        if it.get("first_user_snippet"):
+            it["first_user_snippet"] = redact_for_user(it["first_user_snippet"])
     return {"sessions": items}
 
 

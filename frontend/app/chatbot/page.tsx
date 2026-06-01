@@ -617,13 +617,15 @@ function MessageBubble({
   const isUser = msg.role_cd === "USER";
   const isDisambiguate = msg.intent === "DISAMBIGUATE";
   const isRecommend = msg.intent === "RECOMMEND";
+  const isRefusal = msg.intent === "REFUSAL";
   // 상담원 연결 카드 노출 트리거:
   //   - confidence=LOW: 백엔드가 명시적으로 정보 부족 라벨
   //   - rag_tier_cd=null: 어떤 RAG 단계에도 매칭 안 된 fallback 답변
   //   - 출처 0건: 매칭 자체가 없었음
   //   - 모든 출처가 score < 0.40: 약관 검색은 매칭됐지만 유사도가 낮아 답변 신뢰성↓ (휴리스틱)
-  // DISAMBIGUATE/RECOMMEND 의도 응답은 답변 실패가 아니라 의도적 동적 응답이므로 핸드오프 숨김
-  // (RECOMMEND 는 PRODUCT 테이블 조회라 약관 sources 비어있는 게 정상).
+  // DISAMBIGUATE/RECOMMEND/REFUSAL 의도 응답은 답변 실패가 아니라 의도적 동적 응답이므로 핸드오프 숨김
+  // (RECOMMEND 는 PRODUCT 테이블 조회라 약관 sources 비어있는 게 정상,
+  //  REFUSAL 은 권한 우회 시도 거절이라 상담원 카드 띄우면 우회 통로가 됨).
   const lowScoreOnly =
     !isUser &&
     msg.sources.length > 0 &&
@@ -632,6 +634,7 @@ function MessageBubble({
     !isUser &&
     !isDisambiguate &&
     !isRecommend &&
+    !isRefusal &&
     (msg.confidence === "LOW" ||
       msg.rag_tier_cd === null ||
       msg.sources.length === 0 ||
@@ -658,8 +661,9 @@ function MessageBubble({
 
         {!isUser ? (
           <>
-            {/* 분기 응답엔 👍/👎 가 의미 없음 — 사용자가 다음 선택을 해야 할 단계 */}
-            {isDisambiguate ? null : (
+            {/* 분기 응답엔 👍/👎 가 의미 없음 — 사용자가 다음 선택을 해야 할 단계.
+                권한 거절 응답에도 👍/👎 부적절 — 사용자에게 피드백 권유 X. */}
+            {isDisambiguate || isRefusal ? null : (
               <AssistantMeta msg={msg} feedback={feedback} onFeedback={onFeedback} />
             )}
             {needsHandoff ? <HandoffCard sessionId={sessionId} /> : null}

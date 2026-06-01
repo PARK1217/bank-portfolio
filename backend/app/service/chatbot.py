@@ -34,6 +34,7 @@ from ..errors import E_NOT_FOUND
 from ..exceptions import NotFoundError
 from ..observability import get_tracer
 from .chatbot_actions import actions_for
+from .chatbot_authz_guard import detect_authz_violation
 from .chatbot_cache import get_cached, put_cached
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_product_recommender import (
@@ -398,6 +399,39 @@ async def chat_send(
         }
         return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
 
+    # 권한 우회·다른 고객 정보 요구 가드 — 다중 주제/상품 추천 가드보다도 앞단.
+    # FAQ tier 는 LLM 합성을 거치지 않고 직응답하므로 system prompt 의 권한 거절
+    # 룰이 적용되지 않음 (D1 검증 결함). 코드 휴리스틱으로 정적 거절 응답 단락.
+    authz_refusal = detect_authz_violation(message, audience)
+    if authz_refusal is not None:
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, NULL, NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, authz_refusal, f"CUSTOMER:{customer_no}",
+            )
+        log.info(
+            "chatbot_authz_guard",
+            session_id=session_id,
+            audience=audience,
+        )
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": authz_refusal,
+            "rag_tier_cd": None,
+            "sources": [],
+            "confidence": "HIGH",
+            "follow_up_questions": [],
+            # 프론트 needsHandoff 가드: 'REFUSAL' 도 상담원 카드·👍/👎 숨김 대상.
+            "intent": "REFUSAL",
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
     # 다중 주제 가드 — 티어 라우팅(KEYWORD/FAQ/VECTOR) 앞단. 사용자가 서로 다른
     # 도메인 2개 이상을 한 번에 물으면 LLM/벡터 호출 없이 곧장 우선순위 질의로
     # 반환. KEYWORD/FAQ tier 가 첫 주제만 답하고 나머지를 무시하던 문제를 차단.
@@ -438,7 +472,9 @@ async def chat_send(
     # 직접 조회해 정확한 상품 리스트 + 각 상품 deep link actions 반환.
     # KEYWORD/FAQ tier 가 "적금 추천"을 AUTO_TRANSFER 의 "적금 자동납입 등록" 으로 잘못
     # 매칭하던 문제 차단.
-    product_intent = detect_product_intent(message)
+    # ADMIN audience 는 우회 — 답변 본문("상담원·영업점") 과 deep link 가 고객용이라 직원
+    # 어시스턴트 톤과 안 맞음. ADMIN 은 force_llm 로 SOP 합성 분기 그대로.
+    product_intent = detect_product_intent(message) if audience != "ADMIN" else None
     if product_intent:
         products = await fetch_products(product_intent)
         reply, product_actions = build_recommendation(product_intent, products)
@@ -591,6 +627,7 @@ async def chat_send(
             category=top_faq["CATEGORY"],
             question=top_faq["QUESTION"],
             answer=answer,
+            audience=audience,
         )
     elif (top_terms is not None and top_terms_d <= 0.70) or (force_llm and rows):
         tier = "VECTOR"
@@ -772,11 +809,13 @@ async def chat_send(
         confidence = "LOW"
 
     # 연계 질문 — 매칭 카테고리가 있으면 그 안에서, 없으면 사용자 질문 토큰 overlap 으로 top-3
+    # audience 분기: USER 는 큐레이션 FAQ, ADMIN 은 합성 SOP 풀에서만 추출.
     follow_ups = await follow_up_questions(
         user_question=message,
         matched_category=matched_category,
         matched_faq_id=matched_faq_id,
         k=3,
+        audience=audience,
     )
 
     async with pool.acquire() as conn:

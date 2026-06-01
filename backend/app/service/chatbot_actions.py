@@ -45,11 +45,19 @@ def actions_for(
     category: str | None,
     question: str | None,
     answer: str | None,
+    audience: str = "USER",
 ) -> list[dict]:
     """카테고리 + 질문/답변 키워드 기반 액션 리스트. 최대 4개. 없으면 빈 리스트.
 
     Frontend `ChatActions` 가 그대로 받아 Link 버튼으로 렌더.
+
+    audience 가드: 본 매핑은 USER 사이드(3001) 경로 전용. ADMIN(5001) 콘솔에는
+    /security/* /transfer/* /signup 등 대응 경로가 없어 잘못 부착 시 404. 현재
+    chat_send 는 ADMIN 일 때 force_llm 분기로 FAQ/KEYWORD tier 를 건너뛰어 이 함수가
+    호출되지 않지만, 회귀로 누수 위험 방지차 ADMIN 호출 시 빈 리스트 명시 반환.
     """
+    if (audience or "USER").upper() == "ADMIN":
+        return []
     cat = (category or "").upper()
     q_a = f"{question or ''} {answer or ''}"
     out: list[dict] = []
