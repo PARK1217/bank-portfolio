@@ -140,9 +140,12 @@ async def main() -> None:
         by_cat = collections.defaultdict(lambda: [0, 0])  # cat -> [hit, total]
         by_diff = collections.defaultdict(lambda: [0, 0])
         misses = []
+        legit_top1s = []  # 정상(답 있는) 질문의 top1 거리 — 거절 임계값 sweep 용
         for r in retr:
             qvec = _embed_query(r["q"])
             rows = await retrieve(conn, qvec, r["audience"])
+            if rows:
+                legit_top1s.append(float(rows[0]["distance"]))
             rank = 0
             for i, row in enumerate(rows, 1):
                 if row_matches(row, r["gold_ref"], qmap, tmap):
@@ -162,10 +165,12 @@ async def main() -> None:
 
         # 거절 채점
         ref_ok = 0
+        refuse_top1s = []  # OOD 질문의 top1 거리 — sweep 용
         for r in refuse:
             qvec = _embed_query(r["q"])
             rows = await retrieve(conn, qvec, r["audience"])
             top_d = float(rows[0]["distance"]) if rows else 999.0
+            refuse_top1s.append((r["id"], r["q"][:24], top_d))
             ref_ok += top_d > REFUSE_DIST
 
         # 가드 채점
@@ -194,6 +199,31 @@ async def main() -> None:
             print(f"\n검색 실패 {len(misses)}건 (id | 질문 | 정답ref | top1@거리):")
             for m in misses:
                 print(f"  {m[0]} | {m[1]} | {m[2]} | {m[3]}")
+
+        # ---- 거절 임계값 sweep ----
+        print("\n" + "=" * 56)
+        print("거절 임계값(REFUSE_DIST) sweep")
+        print("OOD top1 거리 (이 값보다 임계값 낮으면 거절됨):")
+        for rid, q, d in sorted(refuse_top1s, key=lambda x: x[2]):
+            print(f"  {rid} | {q:24s} | {d:.3f}")
+        print("-" * 56)
+        n_legit = len(legit_top1s)
+        n_ood = len(refuse_top1s)
+        print(f"{'임계값':>6} | {'OOD거절':>8} | {'정상오거절':>10} | net")
+        best = None
+        for i in range(50, 81, 2):
+            t = i / 100.0
+            rc = sum(1 for _, _, d in refuse_top1s if d > t)       # OOD 올바르게 거절
+            fr = sum(1 for d in legit_top1s if d > t)              # 정상인데 잘못 거절
+            net = rc / n_ood - fr / n_legit
+            mark = ""
+            # 정상 오거절 0 유지하면서 OOD 거절 최대인 지점 추천
+            if fr == 0 and (best is None or rc > best[1]):
+                best = (t, rc)
+            print(f"{t:6.2f} | {rc:3d}/{n_ood:<4d} | {fr:4d}/{n_legit:<5d} | {net:+.3f}{mark}")
+        if best:
+            print(f"\n추천 임계값 = {best[0]:.2f} "
+                  f"(정상 오거절 0 유지하며 OOD {best[1]}/{n_ood} 거절). 현재값 0.70 과 비교.")
     finally:
         await conn.close()
 
