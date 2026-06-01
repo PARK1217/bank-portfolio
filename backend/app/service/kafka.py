@@ -21,12 +21,17 @@ import os
 from typing import Any, Awaitable, Callable
 
 import structlog
-from aiokafka import AIOKafkaConsumer, AIOKafkaProducer
+from aiokafka import AIOKafkaConsumer, AIOKafkaProducer, TopicPartition
 
 from ..observability import get_tracer
 
 log = structlog.get_logger("kafka")
 _tracer = get_tracer("banking.kafka")
+
+# 핸들러 실패 시 재시도 정책 (docs/kafka-lab.md 실험 2). 소진하면 <topic>.dlq 로 격리.
+_MAX_RETRIES = 3
+_RETRY_BACKOFF_S = (1, 2, 4)  # attempt 1·2·3 사이 대기 (지수 backoff)
+DLQ_SUFFIX = ".dlq"
 
 # 토픽 상수
 TOPIC_SETTLEMENT_REQUESTED = "transfer.settlement.requested"
@@ -61,6 +66,10 @@ async def start_producer() -> None:
             value_serializer=lambda v: json.dumps(v, ensure_ascii=False).encode("utf-8"),
             key_serializer=lambda k: str(k).encode("utf-8") if k is not None else None,
             acks="all",
+            # 멱등 producer — 네트워크 재시도 시 broker 가 시퀀스로 중복 발행을 걸러냄
+            # (docs/kafka-lab.md 실험 2). aiokafka 는 enable_idempotence=True 면
+            # acks=all 강제 + max_in_flight≤5 를 자동 적용.
+            enable_idempotence=True,
         )
         await p.start()
         _producer = p
@@ -119,14 +128,19 @@ async def start_consumer(
 ) -> None:
     """토픽 1개 + 핸들러 함수 1개로 백그라운드 컨슈머 시작."""
     gid = f"{_GROUP_PREFIX}.{group_id or topic.replace('.', '-')}"
+    # DLQ 자기 자신은 무한 루프 방지를 위해 재시도/재DLQ 하지 않음.
+    is_dlq = topic.endswith(DLQ_SUFFIX)
     try:
         c = AIOKafkaConsumer(
             topic,
             bootstrap_servers=_BOOTSTRAP,
             group_id=gid,
-            value_deserializer=lambda v: json.loads(v.decode("utf-8")),
+            # 역직렬화는 일부러 여기서 안 함 — 깨진 메시지(poison pill)가 컨슈머
+            # 이터레이션 자체를 크래시시키지 않도록 _loop 안에서 try 로 감싼다.
             auto_offset_reset="latest",  # 백테스트 회피 — 새 메시지만 처리
-            enable_auto_commit=True,
+            # 수동 commit — 핸들러 성공 후에만 offset 저장 (at-least-once 보장).
+            # 처리 전 죽으면 도장이 없어 재전달 → 누락 0 (중복은 핸들러 멱등으로 방어).
+            enable_auto_commit=False,
         )
         await c.start()
     except Exception as exc:
@@ -136,13 +150,68 @@ async def start_consumer(
     _consumer_objs.append(c)
     log.info("kafka_consumer_started", topic=topic, group=gid)
 
+    async def _to_dlq(msg, value, error: str) -> None:
+        """실패 메시지를 <topic>.dlq 로 격리 발행. value 는 파싱된 dict 또는 원문 미리보기 문자열."""
+        key_str = msg.key.decode("utf-8") if isinstance(msg.key, (bytes, bytearray)) else msg.key
+        ok = await send_event(
+            topic + DLQ_SUFFIX,
+            {
+                "original_value": value,
+                "original_key": key_str,
+                "error": error,
+                "source_topic": topic,
+                "partition": msg.partition,
+                "offset": msg.offset,
+            },
+            key=key_str,
+        )
+        if ok:
+            log.error("kafka_handler_dlq", topic=topic, key=key_str, offset=msg.offset, error=error)
+        else:
+            # producer 다운 등으로 DLQ 발행 실패 — 메시지 추적 흔적만 남김 (육안 알람 대상).
+            log.critical("kafka_dlq_publish_failed", topic=topic, offset=msg.offset, error=error)
+
+    async def _handle_with_retry(msg, value) -> None:
+        """핸들러를 최대 _MAX_RETRIES 회 재시도. 다 실패하면 DLQ 로."""
+        last_err = ""
+        for attempt in range(_MAX_RETRIES):
+            try:
+                await handler(value)
+                return
+            except Exception as exc:  # noqa: BLE001 — 핸들러 예외는 메시지 단위로 격리
+                last_err = f"{type(exc).__name__}: {exc}"
+                log.warning(
+                    "kafka_handler_retry", topic=topic, attempt=attempt + 1,
+                    max=_MAX_RETRIES, key=msg.key, error=last_err,
+                )
+                if attempt < _MAX_RETRIES - 1:
+                    await asyncio.sleep(_RETRY_BACKOFF_S[attempt])
+        if is_dlq:
+            # DLQ 컨슈머가 또 실패 — 무한루프 방지로 로그만.
+            log.critical("kafka_dlq_handler_failed", topic=topic, offset=msg.offset, error=last_err)
+        else:
+            await _to_dlq(msg, value, last_err)
+
     async def _loop() -> None:
         try:
             async for msg in c:
+                # ① 역직렬화 — utf-8-sig 로 BOM 도 허용. 깨진 메시지는 루프를 죽이지 않고 DLQ 로.
                 try:
-                    await handler(msg.value)
+                    value = json.loads(msg.value.decode("utf-8-sig"))
+                except Exception as exc:  # noqa: BLE001 — poison pill 격리
+                    err = f"deserialize_failed: {type(exc).__name__}: {exc}"
+                    log.error("kafka_deserialize_failed", topic=topic, offset=msg.offset, error=err)
+                    if not is_dlq:
+                        raw = msg.value.decode("utf-8", errors="replace")[:500] if msg.value else None
+                        await _to_dlq(msg, raw, err)
+                else:
+                    # ② 핸들러 (재시도 + DLQ)
+                    await _handle_with_retry(msg, value)
+                # ③ 처리(또는 DLQ 격리) 끝난 메시지만 offset 진행.
+                try:
+                    await c.commit({TopicPartition(msg.topic, msg.partition): msg.offset + 1})
                 except Exception:
-                    log.exception("kafka_handler_failed", topic=topic, key=msg.key)
+                    log.exception("kafka_commit_failed", topic=topic, offset=msg.offset)
         except asyncio.CancelledError:
             log.info("kafka_consumer_cancelled", topic=topic)
             raise

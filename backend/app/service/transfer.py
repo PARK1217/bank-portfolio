@@ -638,6 +638,15 @@ async def handle_settlement_requested(event: dict) -> None:
     amount_krw = int(event["amount_krw"])
     settlement_type = event["settlement_type"]
     customer_no = int(event["customer_no"])
+
+    # 멱등 가드 — 수동 commit(at-least-once) 전환으로 재전달이 가능해졌다.
+    # 이 핸들러는 성공/실패를 내부 random 으로 매번 새로 굴리므로, 가드 없이 재전달되면
+    # 이미 SETTLED 된 이체가 두 번째엔 REVERSE 처리되어 자금이 복원되는 버그가 생긴다.
+    # 이미 종결(SETTLED/REVERSED)된 이체면 그대로 skip (docs/kafka-lab.md 실험 2).
+    if await _settlement_is_terminal(transfer_id):
+        log.info("settlement_already_terminal_skip", transfer_id=transfer_id)
+        return
+
     delay_range = KFTC_DELAY_MS if settlement_type == "KFTC_SMALL" else BOK_DELAY_MS
     success_rate = (
         KFTC_SUCCESS_RATE if settlement_type == "KFTC_SMALL" else BOK_SUCCESS_RATE
@@ -680,6 +689,17 @@ async def handle_settlement_requested(event: dict) -> None:
                 log.exception("reverse_notification_failed", transfer_id=transfer_id)
     except Exception:
         log.exception("settle_simulation_error", transfer_id=transfer_id)
+
+
+async def _settlement_is_terminal(transfer_id: int) -> bool:
+    """이미 정산 종결(SETTLED/REVERSED)된 이체인지 — 재전달 멱등 가드용."""
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            'SELECT "TRANSFER_STATUS_CD" FROM public."TRANSFER" WHERE "TRANSFER_ID" = $1',
+            transfer_id,
+        )
+    return row is not None and row["TRANSFER_STATUS_CD"] in ("SETTLED", "REVERSED")
 
 
 async def _mark_settled(transfer_id: int) -> None:

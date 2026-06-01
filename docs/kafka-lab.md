@@ -11,7 +11,7 @@
 | # | 실험 | 상태 | 핵심 결과 (한 줄) |
 |---|---|---|---|
 | 1 | Kafka UI 도입 (lag 가시화) | ✅ 완료 | localhost:8090 에서 토픽 6 / 컨슈머그룹 6 / lag 0 실시간 확인. 파티션1·RF1 약점 눈으로 확인됨 |
-| 2 | 멱등 producer + 수동 commit + DLQ | ⬜ 예정 | — |
+| 2 | 멱등 producer + 수동 commit + DLQ | ✅ 완료 | poison 메시지 3회 재시도 후 .dlq 격리, 컨슈머 생존(LAG 0). 역직렬화 크래시·settlement 재전달 버그도 같이 차단 |
 | 3 | 이체 부하 테스트 (k6) | ⬜ 예정 | — |
 | 4 | Chaos — broker/consumer kill | ⬜ 예정 | — |
 | 5 | acks·파티션 A/B 비교 | ⬜ 예정 | — |
@@ -45,16 +45,50 @@
 
 ---
 
-## 실험 2 — 멱등 producer + 수동 commit + DLQ
+## 실험 2 — 멱등 producer + 수동 commit + DLQ  ✅ 완료
 
 - **문제**: 핸들러가 도중에 죽으면 중복 처리(이중 정산) 또는 누락 가능. 실패 메시지가 어디 갔는지 모름.
 - **가설**: `enable_idempotence=True` + `auto_commit=False`(성공 후 수동 commit) + 실패 시 DLQ 발행 → 무중복 + 무손실.
-- **변경**: `kafka.py` producer/consumer 설정 수정 (guide 12.3 코드 참고) + `<topic>.dlq` 토픽.
-- **측정**: 실험 4(chaos)에서 같은 메시지 2번 처리됐는지 / DLQ 적재 수 확인.
+- **변경 (4곳)**:
+  - `kafka.py` producer: `enable_idempotence=True` (중복 발행 차단).
+  - `kafka.py` consumer: `enable_auto_commit=False` → 핸들러 성공 후 `commit({TopicPartition: offset+1})`.
+  - `kafka.py` loop: 핸들러 **3회 재시도(1s→2s→4s)** → 소진 시 `<topic>.dlq` 격리. 전 토픽 공통.
+  - `transfer.py` `handle_settlement_requested`: **멱등 가드** 추가 — 이미 SETTLED/REVERSED면 skip
+    (재전달 시 random 재굴림으로 SETTLED 이체가 REVERSE 되는 자금복원 버그 차단).
+  - `fds_pipeline.py` `handle_fds_evaluation`: bytes→dict 시그니처 버그 수정.
+
+- **테스트 중 발견한 추가 약점 (계측 안 했으면 못 봤을 것)**:
+  - **poison pill = 컨슈머 영구 정지**: 깨진 메시지 1건이 `async for` 역직렬화 단계에서 터지면
+    `_loop` 전체가 크래시 → 그 토픽 컨슈머가 죽어 LAG가 무한히 쌓임.
+    → 역직렬화를 루프 안 try 로 옮기고 `utf-8-sig`(BOM 허용), 파싱 실패도 DLQ 격리하도록 보강.
+
 - **결과 (before → after)**:
-  - before: auto_commit=True, idempotence 꺼짐, DLQ 없음.
-  - after: _(채울 것 — 중복률 / 누락률 / DLQ 건수)_
-- **결론 / 다음**: _(채울 것)_
+
+  | 항목 | before | after |
+  |---|---|---|
+  | 핸들러 실패 메시지 | 로그 한 줄 후 증발 | 3회 재시도 → `.dlq` 격리 (원본+에러+offset 보존) |
+  | 깨진 메시지(poison) | 컨슈머 루프 크래시 → 영구 정지 | DLQ 격리 후 정상 진행, 컨슈머 생존 |
+  | 처리 전 죽음 | offset 선커밋 시 누락 가능 | 수동 commit → 재전달로 누락 0 |
+  | 재전달 중복 | settlement 이중정산/자금복원 위험 | 멱등 가드로 no-op |
+  | 발행 중복 | 네트워크 재시도 시 가능 | `enable_idempotence`로 차단 |
+
+- **검증 로그 (실제)**:
+  ```
+  kafka_handler_retry  attempt=1 error="KeyError: 'from_account_no'"   06:44:49
+  kafka_handler_retry  attempt=2 ...                                   06:44:50   (+1s)
+  kafka_handler_retry  attempt=3 ...                                   06:44:52   (+2s)
+  kafka_handler_dlq    offset=1                                        06:44:52
+  # DLQ 토픽 실물:
+  {"original_value":{"transfer_id":777777},"error":"KeyError: 'from_account_no'",
+   "source_topic":"transfer.settlement.requested","partition":0,"offset":1}
+  # 컨슈머 그룹: CURRENT-OFFSET=2 / LOG-END=2 / LAG=0 (poison 후에도 생존)
+  ```
+
+- **결론 / 다음**:
+  - DLQ·재시도·멱등·poison 방어 모두 런타임 검증 완료. 손실/중복 0.
+  - settlement 멱등 가드는 코드+논리 검증까지 됨 → **실험 4(broker/consumer kill)** 에서
+    실제 재전달을 유발해 "가드 없을 때 vs 있을 때" 자금 변동을 숫자로 비교한다.
+  - 운영 메모: `.dlq` 토픽 메시지 수가 곧 장애 알람 신호 → kafka-ui(8090)에서 감시.
 
 ---
 

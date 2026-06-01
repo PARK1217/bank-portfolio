@@ -42,12 +42,19 @@ THRESHOLD = 60
 # Kafka 핸들러
 # ---------------------------------------------------------------------------
 
-async def handle_fds_evaluation(record_value: bytes) -> None:
-    try:
-        payload = json.loads(record_value.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        log.exception("fds_payload_invalid")
-        return
+async def handle_fds_evaluation(event: dict) -> None:
+    # Kafka 래퍼가 value_deserializer 로 이미 dict 로 풀어 넘긴다.
+    # (방어적으로 bytes/str 도 허용 — in-process 직접 호출 등 대비.)
+    if isinstance(event, (bytes, bytearray, str)):
+        try:
+            payload = json.loads(
+                event.decode("utf-8") if isinstance(event, (bytes, bytearray)) else event
+            )
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            log.exception("fds_payload_invalid")
+            return
+    else:
+        payload = event
     tx_id = int(payload.get("transaction_id") or 0)
     if tx_id <= 0:
         log.warning("fds_payload_missing_tx_id", payload=payload)
