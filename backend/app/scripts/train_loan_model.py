@@ -16,15 +16,17 @@ from pathlib import Path
 
 import joblib
 import numpy as np
+from sklearn.isotonic import IsotonicRegression
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
+    brier_score_loss,
     confusion_matrix,
     f1_score,
     precision_score,
     recall_score,
     roc_auc_score,
 )
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import cross_val_predict, train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 from xgboost import XGBClassifier
@@ -35,6 +37,44 @@ from .loan_dataset import build_training_set, persona_sanity_set
 MODELS_DIR = Path(__file__).parent / "models"
 THRESH_HIGH = 0.85
 THRESH_LOW = 0.30
+
+
+def _xgb() -> XGBClassifier:
+    """학습에 쓰는 XGBoost 하이퍼파라미터 한 곳에서 (캘리브레이션 oof 와 동일하게)."""
+    return XGBClassifier(
+        n_estimators=200, max_depth=5, learning_rate=0.1,
+        random_state=42, eval_metric="logloss",
+    )
+
+
+def _reliability(y_true, y_prob, bins: int = 10) -> list[dict]:
+    """신뢰성 곡선용 bin 별 (평균 예측확률, 실제 양성비율, 개수)."""
+    y_true = np.asarray(y_true)
+    y_prob = np.asarray(y_prob)
+    edges = np.linspace(0.0, 1.0, bins + 1)
+    out = []
+    for i in range(bins):
+        lo, hi = edges[i], edges[i + 1]
+        mask = (y_prob >= lo) & (y_prob < hi if i < bins - 1 else y_prob <= hi)
+        n = int(mask.sum())
+        if n == 0:
+            continue
+        out.append({
+            "bin": f"{lo:.1f}-{hi:.1f}",
+            "pred_mean": round(float(y_prob[mask].mean()), 4),
+            "actual_rate": round(float(y_true[mask].mean()), 4),
+            "count": n,
+        })
+    return out
+
+
+def _ece(y_true, y_prob, bins: int = 10) -> float:
+    """Expected Calibration Error — bin 별 |예측확률 − 실제비율| 을 개수로 가중평균."""
+    rel = _reliability(y_true, y_prob, bins)
+    total = sum(b["count"] for b in rel) or 1
+    return round(
+        sum(b["count"] * abs(b["pred_mean"] - b["actual_rate"]) for b in rel) / total, 4
+    )
 
 # 6개 피처 — 모두 수치형 (본 서비스에서 수집 가능한 항목만).
 FEATURES = [
@@ -108,29 +148,39 @@ def main() -> None:
     log_metrics = _metrics("LogisticRegression", y_test, log_pred, log_prob)
 
     print("\n[4] XGBoost")
-    xgb = XGBClassifier(
-        n_estimators=200,
-        max_depth=5,
-        learning_rate=0.1,
-        random_state=42,
-        eval_metric="logloss",
-    )
+    xgb = _xgb()
     xgb.fit(X_train, y_train)
     xgb_prob = xgb.predict_proba(X_test)[:, 1]
     xgb_pred = (xgb_prob >= 0.5).astype(int)
     xgb_metrics = _metrics("XGBoost", y_test, xgb_pred, xgb_prob)
 
-    print("\n[5] 임계값별 결정 분포 (관리자 시연용)")
-    print(f"  자동 승인 ≥ {THRESH_HIGH} / 자동 반려 ≤ {THRESH_LOW} / 사이 = HUMAN_REVIEW")
-    print(f"  로지스틱: {_decision_distribution(log_prob)}")
-    print(f"  XGBoost : {_decision_distribution(xgb_prob)}")
+    print("\n[4b] 확률 캘리브레이션 (Isotonic)")
+    # 누수 없는 보정맵: 학습셋 out-of-fold 예측으로 isotonic 적합 (배포 xgb 는 전체 학습셋 유지).
+    oof = cross_val_predict(_xgb(), X_train, y_train, cv=5, method="predict_proba")[:, 1]
+    calibrator = IsotonicRegression(out_of_bounds="clip")
+    calibrator.fit(oof, y_train)
 
-    print("\n[6] 페르소나 9명 sanity check")
+    xgb_prob_cal = calibrator.predict(xgb_prob)  # test 셋 보정 후 점수
+    brier_raw, brier_cal = brier_score_loss(y_test, xgb_prob), brier_score_loss(y_test, xgb_prob_cal)
+    ece_raw, ece_cal = _ece(y_test, xgb_prob), _ece(y_test, xgb_prob_cal)
+    print(f"  Brier  raw={brier_raw:.4f} → cal={brier_cal:.4f}  (낮을수록 좋음)")
+    print(f"  ECE    raw={ece_raw:.4f} → cal={ece_cal:.4f}  (낮을수록 보정 잘됨)")
+    print("  신뢰성 곡선 (예측확률 → 실제비율, 대각선이면 완벽):")
+    for b in _reliability(y_test, xgb_prob_cal):
+        print(f"    {b['bin']}  pred={b['pred_mean']:.3f}  actual={b['actual_rate']:.3f}  n={b['count']}")
+
+    print("\n[5] 임계값별 결정 분포 (보정 후 점수 기준)")
+    print(f"  자동 승인 ≥ {THRESH_HIGH} / 자동 반려 ≤ {THRESH_LOW} / 사이 = HUMAN_REVIEW")
+    print(f"  로지스틱     : {_decision_distribution(log_prob)}")
+    print(f"  XGBoost(raw) : {_decision_distribution(xgb_prob)}")
+    print(f"  XGBoost(cal) : {_decision_distribution(xgb_prob_cal)}")
+
+    print("\n[6] 페르소나 9명 sanity check (보정 후 점수)")
     persona = persona_sanity_set()
     p_X = persona[FEATURES]
     log_p = logistic.predict_proba(p_X)[:, 1]
-    xgb_p = xgb.predict_proba(p_X)[:, 1]
-    print(f"  {'name':<12s} {'expected':>8s} {'logistic':>10s} {'xgb':>8s} {'decision(xgb)':>16s}")
+    xgb_p = calibrator.predict(xgb.predict_proba(p_X)[:, 1])
+    print(f"  {'name':<12s} {'expected':>8s} {'logistic':>10s} {'xgb_cal':>8s} {'decision(xgb)':>16s}")
     for i, row in persona.iterrows():
         xp = xgb_p[i]
         if xp >= THRESH_HIGH:
@@ -169,6 +219,7 @@ def main() -> None:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(logistic, MODELS_DIR / "loan_logistic_v1.joblib")
     joblib.dump(xgb, MODELS_DIR / "loan_xgb_v1.joblib")
+    joblib.dump(calibrator, MODELS_DIR / "loan_calibrator_v1.joblib")
     meta = {
         "version": "v1",
         "trained_rows": len(df),
@@ -179,6 +230,7 @@ def main() -> None:
         "decision_distribution": {
             "logistic": _decision_distribution(log_prob),
             "xgboost": _decision_distribution(xgb_prob),
+            "xgboost_calibrated": _decision_distribution(xgb_prob_cal),
         },
         "feature_importances": {
             f: float(i) for f, i in zip(FEATURES, xgb.feature_importances_)
@@ -186,6 +238,15 @@ def main() -> None:
         "data_source": "UCI German Credit(144) + Give Me Some Credit(Kaggle 150k) — 실측 연체/부도 라벨",
         "shap_global": shap_global,
         "shap_base_value": base_value,
+        "calibration": {
+            "method": "isotonic",
+            "applied_at_inference": True,
+            "brier_raw": round(float(brier_raw), 4),
+            "brier_calibrated": round(float(brier_cal), 4),
+            "ece_raw": ece_raw,
+            "ece_calibrated": ece_cal,
+            "reliability_calibrated": _reliability(y_test, xgb_prob_cal),
+        },
     }
     (MODELS_DIR / "loan_meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"

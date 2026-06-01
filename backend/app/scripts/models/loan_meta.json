@@ -37,6 +37,12 @@
       "auto_reject_pct": 0.4,
       "human_review_pct": 11.3,
       "total": 30200
+    },
+    "xgboost_calibrated": {
+      "auto_approve_pct": 88.9,
+      "auto_reject_pct": 0.2,
+      "human_review_pct": 11.0,
+      "total": 30200
     }
   },
   "feature_importances": {
@@ -56,5 +62,69 @@
     "annual_income": 0.08144739270210266,
     "request_ratio": 0.1806657314300537
   },
-  "shap_base_value": 2.7134599685668945
+  "shap_base_value": 2.7134599685668945,
+  "calibration": {
+    "method": "isotonic",
+    "applied_at_inference": true,
+    "brier_raw": 0.0509,
+    "brier_calibrated": 0.0509,
+    "ece_raw": 0.0032,
+    "ece_calibrated": 0.003,
+    "reliability_calibrated": [
+      {
+        "bin": "0.1-0.2",
+        "pred_mean": 0.1308,
+        "actual_rate": 0.5,
+        "count": 2
+      },
+      {
+        "bin": "0.2-0.3",
+        "pred_mean": 0.2044,
+        "actual_rate": 0.3409,
+        "count": 44
+      },
+      {
+        "bin": "0.3-0.4",
+        "pred_mean": 0.3612,
+        "actual_rate": 0.3351,
+        "count": 185
+      },
+      {
+        "bin": "0.4-0.5",
+        "pred_mean": 0.4631,
+        "actual_rate": 0.4382,
+        "count": 356
+      },
+      {
+        "bin": "0.5-0.6",
+        "pred_mean": 0.5515,
+        "actual_rate": 0.59,
+        "count": 639
+      },
+      {
+        "bin": "0.6-0.7",
+        "pred_mean": 0.6675,
+        "actual_rate": 0.6726,
+        "count": 785
+      },
+      {
+        "bin": "0.7-0.8",
+        "pred_mean": 0.7552,
+        "actual_rate": 0.7714,
+        "count": 910
+      },
+      {
+        "bin": "0.8-0.9",
+        "pred_mean": 0.8702,
+        "actual_rate": 0.8657,
+        "count": 2174
+      },
+      {
+        "bin": "0.9-1.0",
+        "pred_mean": 0.9731,
+        "actual_rate": 0.9724,
+        "count": 25105
+      }
+    ]
+  }
 }

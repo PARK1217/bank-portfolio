@@ -59,6 +59,26 @@ DEFAULT_MODEL = "loan_xgb_v1"      # XGBoost 가 AUC 더 높음
 THRESH_HIGH = 0.85
 THRESH_LOW = 0.30
 
+_CALIBRATOR_CACHE: dict[str, object] = {}
+
+
+def _calibrator_key(model_key: str) -> str:
+    """모델 키 → 보정맵 키 (loan_xgb_v1 → loan_calibrator_v1)."""
+    return model_key.replace("xgb", "calibrator").replace("logistic", "calibrator")
+
+
+def _load_calibrator(model_key: str):
+    """isotonic 보정맵 lazy 로드. 없으면 None(보정 없이 raw 점수 사용)."""
+    ckey = _calibrator_key(model_key)
+    if ckey in _CALIBRATOR_CACHE:
+        return _CALIBRATOR_CACHE[ckey]
+    path = _MODELS_DIR / f"{ckey}.joblib"
+    calibrator = joblib.load(path) if path.exists() else None
+    _CALIBRATOR_CACHE[ckey] = calibrator
+    if calibrator is not None:
+        log.info("loan_calibrator_loaded", calibrator_key=ckey)
+    return calibrator
+
 
 def _load_model(model_key: str):
     """`loan_xgb_v1` 같은 키로 joblib 모델 lazy 로드 + 캐싱."""
@@ -289,7 +309,11 @@ async def predict_and_persist(
 
     model = _load_model(model_key)
     X = pd.DataFrame([[features[f] for f in _FEATURE_ORDER]], columns=_FEATURE_ORDER)
-    score = float(model.predict_proba(X)[:, 1][0])
+    raw_score = float(model.predict_proba(X)[:, 1][0])
+    # 확률 보정(isotonic) — raw 점수를 실제 빈도에 맞게 다시 매핑. 단조 변환이라 SHAP 사유는
+    # raw 모델 그대로 뽑는다(보정은 최종 점수에만). 보정맵 없으면 raw 사용.
+    calibrator = _load_calibrator(model_key)
+    score = float(calibrator.predict([raw_score])[0]) if calibrator is not None else raw_score
     decision_cd = _decide(score)
 
     # SHAP 건별 사유 — 점수에 가장 크게 기여한 피처 TOP-N (거절/승인 사유 고지용).
