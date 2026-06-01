@@ -213,7 +213,7 @@ ML 시스템은 항상 **"학습(offline)" 과 "추론(online)" 두 파이프라
 
 | 파일 | 역할 |
 |---|---|
-| `backend/app/scripts/loan_dataset.py` | 학습 데이터 합성 (UCI 1k + 합성 9k + 페르소나 sanity 9명) |
+| `backend/app/scripts/loan_dataset.py` | 학습 데이터 로드 (UCI German 1k + UCI Credit Default 30k 실측 + 페르소나 sanity 9명) |
 | `backend/app/scripts/train_loan_model.py` | 학습 본체 — 로지스틱·XGBoost 학습 → joblib + meta 저장 |
 | `backend/app/scripts/models/loan_xgb_v1.joblib` | 직렬화된 XGBoost 모델 (추론 시 로드) |
 | `backend/app/scripts/models/loan_meta.json` | 학습 결과 지표·피처순서·임계값·중요도 |
@@ -227,7 +227,7 @@ ML 시스템은 항상 **"학습(offline)" 과 "추론(online)" 두 파이프라
 | 항목 | 값 | 위치 |
 |---|---|---|
 | 피처 수 | 6개 (모두 수치형) | `train_loan_model.py:40 FEATURES` |
-| 학습 행 수 | 10,000 (UCI 1k + 합성 9k) | `loan_dataset.py:202 build_training_set` |
+| 학습 행 수 | 31,000 (UCI German 1k + Credit Default 30k, 실측 부도) | `loan_dataset.py:build_training_set` |
 | train/test | 80/20 stratified, seed=42 | `train_loan_model.py:95` |
 | 기본 모델 | XGBoost v1 (n_estimators=200, max_depth=5, lr=0.1) | `train_loan_model.py:111` |
 | 임계값 | HIGH 0.85 / LOW 0.30 | `loan_decision.py:47-48` |
@@ -269,17 +269,17 @@ ML 시스템은 항상 **"학습(offline)" 과 "추론(online)" 두 파이프라
 
 ## 6. 부품 깊이 보기 — 데이터·피처·학습·추론
 
-### 6.1 데이터셋 — UCI 1k + 합성 9k
+### 6.1 데이터셋 — UCI 실측 부도 2종 (31,000건)
 
-`loan_dataset.py:build_training_set`
+`loan_dataset.py:build_training_set` — **P0 이후 실측 부도 라벨만 사용**.
 
-- **UCI German Credit (1,000건)**: 실제 공개 신용 데이터셋. 독일 마르크(DM) 기반 →
-  우리 6피처 형식으로 매핑(`load_uci_german_credit`). DM→KRW 환산(×700) 등.
-- **합성 데이터 (9,000건)**: 한국 페르소나 분포 기반(`generate_synthetic`).
-  - credit_score ~ 정규분포(평균 680)
-  - overdue_days ~ 감마분포
-  - deposit/income ~ 로그정규분포(현실은 소수 부자가 꼬리를 끔)
-  - **라벨은 6피처로 logit 을 계산해 시그모이드 → 0.5 컷** (룰 기반)
+- **UCI German Credit (1,000건)**: 실제 공개 신용 데이터셋(good/bad credit 실측 라벨).
+  독일 마르크(DM) 기반 → 6피처 매핑(`load_uci_german_credit`).
+- **UCI Default of Credit Card Clients (30,000건)**: 대만 카드 고객의 **다음 달 실제 부도
+  여부**가 라벨(`load_uci_credit_default`, id=350). 6피처를 최근 6개월 납입행동
+  (PAY 연체상태·BILL 청구액·PAY_AMT 납입액·LIMIT 한도)에서 유도 → 라벨이 피처로
+  결정론적으로 복원되지 않음(누수 없음). 부도율 22%(현실적 불균형).
+- (보존) `generate_synthetic` — 옛 순환-합성 9k. **학습 미사용**, 누수 교훈용으로만 코드 유지.
 
 ### 6.2 피처 엔지니어링 — 비율 피처의 힘
 
@@ -324,36 +324,46 @@ train_test_split(X, y, test_size=0.2, random_state=42, stratify=y)  # line 95
 > AUC 0.99 를 보고 "와 잘된다" 하면 **초보**, "왜 이렇게 높지? 어디서 샜나?" 하면 **실무자**다.
 > 우리 숫자가 비현실적으로 높은 데는 이유가 있다. 정직하게 분해한다.
 
-### 누수 1: 합성 라벨 순환 — "정답지 보고 시험" (가장 중요)
+> ### ✅ P0 적용 완료 — 누수 1·2 해소 (실측 부도 데이터 재학습)
+> 합성 라벨을 버리고 **UCI 실측 부도 데이터 2종**(German Credit 1k + Default of Credit
+> Card Clients 30k)으로 재학습했다. 결과가 곧 누수 제거의 증거다:
+>
+> | 지표 | 합성(이전) | 실측(현재) | 의미 |
+> |---|---|---|---|
+> | XGB AUC | 0.9903 | **0.7545** | 0.99 는 가짜였음. 0.75 가 신용부도의 현실적 난이도 |
+> | overdue_ratio importance | 0.000 | **0.066** | 공선성 깨짐 — 더는 죽은 피처 아님 |
+> | 자동화율(승인+반려) | 88.9% | **52.8%** | 현실 모델은 더 신중 → 사람검토 47% (정직한 trade-off) |
+>
+> 아래 누수 1·2 설명은 **"왜 그게 문제였는지"** 를 남기기 위한 기록이다(코드는 이미 고쳐짐).
 
-합성 데이터(9k, 전체의 90%)의 **라벨을 6개 피처로 만든 룰**로 생성한다:
+### 누수 1: 합성 라벨 순환 — "정답지 보고 시험" (가장 중요) — ✅ 해소됨
+
+(이전) 합성 데이터(9k, 전체의 90%)의 **라벨을 6개 피처로 만든 룰**로 생성했다:
 
 ```python
-# loan_dataset.py:115-127
+# 옛 generate_synthetic — 이제 학습에 미사용(교훈용 보존)
 logit = (score_part + overdue_part + asset_part + income_part + request_penalty - 80) / 10
 label = (sigmoid(logit) > 0.5)
 ```
 
-그리고 **그 똑같은 6피처로 XGBoost 를 학습**한다. 즉 모델은 "현실의 부도 패턴" 이 아니라
-**"우리가 라벨을 만든 그 수식"** 을 역으로 외우는 셈이다. 시험문제를 내가 출제하고
-내가 푸는 격 → AUC 0.99 는 **모델 실력이 아니라 데이터 순환성**의 결과다.
+그리고 **그 똑같은 6피처로 XGBoost 를 학습**했다. 즉 모델은 "현실의 부도 패턴" 이 아니라
+**"우리가 라벨을 만든 그 수식"** 을 역으로 외우는 셈 → AUC 0.99 는 **모델 실력이 아니라
+데이터 순환성**의 결과였다.
 
-> **이것이 ML 누수(data leakage)의 교과서 사례.** 면접에서 이걸 스스로 짚으면 가산점.
-> "합성 라벨이 피처의 결정론적 함수라 성능이 부풀려졌고, **실제 부도(default) 라벨**로
-> 재학습하지 않으면 이 AUC 는 신뢰할 수 없다" 고 말할 수 있어야 한다.
+> **해소 방법**: UCI Credit Default 의 라벨은 **다음 달 실제 부도 여부**(진짜 결과)다.
+> 6피처를 실제 납입행동(PAY/BILL/PAY_AMT)에서 유도해도 라벨과의 관계에 자연스런
+> 불확실성이 남아 모델이 외울 수 없다 → AUC 가 0.75 로 내려갔다. **"AUC 가 떨어진 게
+> 오히려 옳다"** 를 설명할 수 있어야 한다(`loan_dataset.py:load_uci_credit_default`).
 
-### 누수 2: overdue_ratio 중요도 0.0 — 공선성(중복 정보)
+### 누수 2: overdue_ratio 중요도 0.0 — 공선성(중복 정보) — ✅ 해소됨
 
-`feature_importances` 에서 `overdue_ratio = 0.000`. 버그가 아니다.
+(이전) 합성 데이터에서 `overdue_ratio = overdue_days_24m / 720` 으로 만들어져 두 피처가
+**완전 선형 종속** → XGBoost 가 한쪽만 쓰고 나머지를 importance **0** 으로 버렸다.
 
-합성 데이터에서 `overdue_ratio = overdue_days_24m / 720` 으로 만들어진다(`loan_dataset.py:59`).
-즉 두 피처는 **완전 선형 종속**(같은 정보의 다른 표현). XGBoost 는 분기할 때 둘 중
-하나(`overdue_days_24m`)만 쓰면 충분하므로 나머지를 **0 으로 버린다**.
-
+> **해소**: 실측 데이터에선 `overdue_ratio`(6개월 중 연체 개월 비율)와
+> `overdue_days_24m`(연체 개월×30)이 독립적이라 공선성이 깨졌다 → importance 0.000 → **0.066**.
 > **다중공선성(multicollinearity)** 사례. "중요도 0 = 쓸모없는 피처" 가 아니라
 > **"다른 피처와 정보가 겹쳐서 모델이 안 골랐다"** 로 읽어야 정확하다.
-> 추론 때 `overdue_ratio` 는 DB 비율로 따로 계산(`loan_decision.py:120`)되므로 학습 때의
-> `days/720` 관계가 깨진다 → 이것도 train/serve 불일치의 씨앗.
 
 ### 누수 3: credit_score train/serve skew — "재료를 다르게 만든다"
 
@@ -415,11 +425,20 @@ XGBoost 의 `predict_proba` 는 **순위는 잘 매기지만(=AUC 높음) 확률
 있다**. "0.85" 가 진짜 "85% 승인 적정" 을 뜻하지 않을 수 있음. 임계값을 확률로 해석하려면
 **캘리브레이션(Platt/Isotonic)** 이 필요한데 안 돼 있다(10.1).
 
-### 약점 4: 설명가능성(SHAP) 부재
+### 약점 4: 설명가능성(SHAP) — ✅ 도입 완료
 
-XGBoost 는 블랙박스다. "왜 김연체가 거절됐나?" 에 답하려면 **SHAP** 같은 설명 도구가
-필요한데 없다. 금융 대출은 **거절 사유 고지가 법적 의무**(9.1)라 이건 약점이 아니라
-**미준수 리스크**다.
+XGBoost 는 블랙박스라 "왜 김연체가 거절됐나?" 에 답하려면 설명 도구가 필요하다.
+금융 대출은 **거절 사유 고지가 법적 의무**(9.1)다. **P0 에서 SHAP 을 풀로 연결**했다:
+
+- **학습측**: `train_loan_model.py` 가 `shap.TreeExplainer` 로 전역 요약(평균 |SHAP|)을
+  `loan_meta.json:shap_global` 에 저장 (credit_score 0.53 > overdue_days 0.36 > …).
+- **추론측**: `loan_decision.py:_build_reasons` 가 신청 건마다 SHAP 기여도 TOP-4 를
+  `{feature,label,value,shap,direction}` 로 계산 → `AI_LOAN_DECISION.REASONS_JSON`(db/29) 영구화.
+- **노출**: `admin_loan` predict/decisions/review-queue 응답에 `reasons` 동봉 →
+  `frontend-admin` 상세 화면 **"판단 근거(SHAP)" 카드**(승인쪽 초록 / 반려쪽 빨강 막대).
+- 실측 예: 김연체 score 0.349 → 사유 전부 반려쪽(신용점수 −0.75·연체일수 −0.46·예치잔액 −0.44).
+- shap 미설치·비트리 모델이면 빈 사유로 graceful degrade. 기존 결정은
+  `scripts/backfill_loan_reasons.py` 로 소급 채움(재학습 후 재실행하면 새 모델 기준 갱신).
 
 ### 약점 5: 데이터 드리프트 모니터링 없음
 
@@ -566,12 +585,13 @@ XGBoost `scale_pos_weight = (반려수/승인수)` 설정, 또는 평가지표�
 
 ## 13. 개선 로드맵 (포트폴리오·면접 관점)
 
-| 순위 | 작업 | 임팩트 | 비고 |
+| 순위 | 작업 | 임팩트 | 상태 |
 |---|---|---|---|
-| **P0** | 실제 부도 라벨로 재학습 | 누수 1 해소 = 신뢰성의 근본 | 데이터 확보가 관건 |
-| **P0** | SHAP 거절 사유 설명 | 규제 준수 + 발표 임팩트 | TreeExplainer |
-| **P1** | 확률 캘리브레이션 | 임계값 정당화 | CalibratedClassifierCV |
-| **P1** | credit_score 학습/추론 통일 | skew 제거 | 피처 파이프라인 공유 |
+| **P0** | 실측 부도 라벨로 재학습 | 누수 1·2 해소 = 신뢰성의 근본 | ✅ 완료 (UCI Credit Default 30k, AUC 0.99→0.75) |
+| **P0** | SHAP 거절 사유 설명 | 규제 준수 + 발표 임팩트 | ✅ 완료 (전역 meta + 건별 REASONS_JSON + 프론트 카드) |
+| **P1** | 확률 캘리브레이션 | 임계값 정당화 | 다음 — CalibratedClassifierCV |
+| **P1** | credit_score 학습/추론 통일 | skew 제거(누수 3) | 다음 — 피처 파이프라인 공유 |
+| **P1** | 임계값 재튜닝 | 자동화율 52.8%→상향(비용기반) | 다음 — 실측 모델은 더 신중해 회색지대 47% |
 | **P2** | 레지스트리 실제 로드 | 코드 배포 없이 모델 교체 | loan_decision 수정 |
 | **P2** | PSI 드리프트 대시보드 | 운영 성숙도 | observability 화면 확장 |
 | **P3** | LightGBM 비교·앙상블 | 성능 한계 탐색 | 부스팅 대안 |

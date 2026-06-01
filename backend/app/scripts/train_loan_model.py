@@ -82,8 +82,8 @@ def main() -> None:
     print("대출 자동 승인 모델 학습 — 가이드 §9.2.6 (6개 피처)")
     print("=" * 70)
 
-    print("\n[1] 데이터 로드 + 합성")
-    df = build_training_set(n_synthetic=9000)
+    print("\n[1] 실측 부도 데이터 로드 (UCI German 1k + Credit Default 30k)")
+    df = build_training_set()
     print(f"  총 행 수: {len(df)}")
     print(f"  소스 분포: {df['_source'].value_counts().to_dict()}")
     print(f"  라벨 분포 (1=승인 / 0=반려): {df['label'].value_counts().to_dict()}")
@@ -150,6 +150,21 @@ def main() -> None:
     ):
         print(f"  {feat:<22s} {imp:.4f}")
 
+    print("\n[7b] SHAP 전역 요약 (평균 |SHAP|) — 설명가능성")
+    import shap
+
+    explainer = shap.TreeExplainer(xgb)
+    # test 셋 일부로 전역 기여도 — 평균 절대 SHAP 값이 큰 피처일수록 결정 영향 큼.
+    shap_sample = X_test.iloc[: min(2000, len(X_test))]
+    shap_values = explainer.shap_values(shap_sample)
+    mean_abs_shap = np.abs(shap_values).mean(axis=0)
+    shap_global = {f: float(v) for f, v in zip(FEATURES, mean_abs_shap)}
+    for feat, v in sorted(shap_global.items(), key=lambda x: -x[1]):
+        print(f"  {feat:<22s} {v:.4f}")
+    # base_value(기대값) — 추론측 reasons 계산에서 기준선으로 재사용 가능.
+    base_value = float(np.array(explainer.expected_value).reshape(-1)[0])
+    print(f"  (base_value/expected = {base_value:.4f})")
+
     print("\n[8] 저장")
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     joblib.dump(logistic, MODELS_DIR / "loan_logistic_v1.joblib")
@@ -168,6 +183,9 @@ def main() -> None:
         "feature_importances": {
             f: float(i) for f, i in zip(FEATURES, xgb.feature_importances_)
         },
+        "data_source": "UCI German Credit(144) + UCI Default of Credit Card Clients(350) — 실측 부도 라벨",
+        "shap_global": shap_global,
+        "shap_base_value": base_value,
     }
     (MODELS_DIR / "loan_meta.json").write_text(
         json.dumps(meta, indent=2, ensure_ascii=False), encoding="utf-8"

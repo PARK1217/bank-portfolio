@@ -1,6 +1,6 @@
 {
   "version": "v1",
-  "trained_rows": 10000,
+  "trained_rows": 31000,
   "feature_order": [
     "credit_score",
     "overdue_days_24m",
@@ -13,38 +13,48 @@
   "threshold_low": 0.3,
   "metrics": {
     "logistic": {
-      "auc": 0.9375249772330284,
-      "precision": 0.9387947269303202,
-      "recall": 0.8692240627724499,
-      "f1": 0.9026708918062472
+      "auc": 0.7406546287534468,
+      "precision": 0.8626101913566975,
+      "recall": 0.8335757323914399,
+      "f1": 0.8478444632290786
     },
     "xgboost": {
-      "auc": 0.9902538964483526,
-      "precision": 0.9393680614859095,
-      "recall": 0.9590235396687009,
-      "f1": 0.9490940465918896
+      "auc": 0.754486130224993,
+      "precision": 0.8237010027347311,
+      "recall": 0.9387076667359235,
+      "f1": 0.8774519324140609
     }
   },
   "decision_distribution": {
     "logistic": {
-      "auto_approve_pct": 24.9,
-      "auto_reject_pct": 32.6,
-      "human_review_pct": 42.5,
-      "total": 2000
+      "auto_approve_pct": 0.4,
+      "auto_reject_pct": 12.3,
+      "human_review_pct": 87.3,
+      "total": 6200
     },
     "xgboost": {
-      "auto_approve_pct": 50.5,
-      "auto_reject_pct": 38.4,
-      "human_review_pct": 11.1,
-      "total": 2000
+      "auto_approve_pct": 49.0,
+      "auto_reject_pct": 3.8,
+      "human_review_pct": 47.2,
+      "total": 6200
     }
   },
   "feature_importances": {
-    "credit_score": 0.6265181303024292,
-    "overdue_days_24m": 0.10890380293130875,
-    "overdue_ratio": 0.0,
-    "deposit_balance": 0.06381445378065109,
-    "annual_income": 0.0315527617931366,
-    "request_ratio": 0.16921085119247437
-  }
+    "credit_score": 0.3118147552013397,
+    "overdue_days_24m": 0.4369637370109558,
+    "overdue_ratio": 0.06630724668502808,
+    "deposit_balance": 0.07785139232873917,
+    "annual_income": 0.0415223129093647,
+    "request_ratio": 0.06554057449102402
+  },
+  "data_source": "UCI German Credit(144) + UCI Default of Credit Card Clients(350) — 실측 부도 라벨",
+  "shap_global": {
+    "credit_score": 0.5347476005554199,
+    "overdue_days_24m": 0.3595488667488098,
+    "overdue_ratio": 0.04979892820119858,
+    "deposit_balance": 0.279283732175827,
+    "annual_income": 0.08726198971271515,
+    "request_ratio": 0.19306813180446625
+  },
+  "shap_base_value": 1.2694178819656372
 }

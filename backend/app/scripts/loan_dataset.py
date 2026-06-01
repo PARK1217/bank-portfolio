@@ -1,7 +1,15 @@
-"""대출 자동 승인 학습용 데이터셋 — UCI German Credit + 합성.
+"""대출 자동 승인 학습용 데이터셋 — UCI 실측 부도 데이터 2종.
 
-가이드 §9.2.6 ML 대출 자동 승인 PoC. **피처 6개로 재설계** (가구 형태 제거,
-직장규모는 연봉으로 대체) — 모두 본 서비스에서 수집 가능한 항목.
+가이드 §9.2.6 ML 대출 자동 승인. **피처 6개** — 모두 본 서비스에서 수집 가능한 항목.
+
+학습셋 = **실제 부도 결과 라벨**만 사용 (P0 누수 해소):
+    - UCI German Credit (id=144, 1,000건) — good/bad credit 실측 라벨
+    - UCI Default of Credit Card Clients (id=350, 30,000건) — 다음달 부도 실측 라벨
+
+이전 버전은 합성 9,000건의 라벨을 같은 6피처 룰로 만들어(`generate_synthetic`)
+모델이 그 수식을 역산 → AUC 0.99 가 부풀려지는 **순환 누수**가 있었다(docs/ml-loan-guide.md §7).
+실측 부도 라벨로 바꾸면 AUC 가 현실적 0.7대로 내려간다(=누수 제거의 증거).
+`generate_synthetic` 은 그 교훈을 남기기 위해 보존하되 **학습에는 쓰지 않는다**.
 
 출력 스키마 (피처 6개 + 라벨 1개):
     credit_score        : int    300~950  — CREDIT_INFO_REPORT
@@ -10,7 +18,7 @@
     deposit_balance     : int    예금 잔액 합계 — ACCOUNT.BALANCE
     annual_income       : int    연봉 (KRW) — INDIVIDUAL_PARTY.ANNUAL_INCOME
     request_ratio       : float  신청금액 / 권장한도 (0.1~5.0)
-    label               : int    1=승인 / 0=반려
+    label               : int    1=승인(정상) / 0=반려(부도)
 """
 
 from __future__ import annotations
@@ -98,11 +106,89 @@ def load_uci_german_credit() -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------------------
-# 합성 데이터 — N 행
+# UCI Default of Credit Card Clients — 30,000 행 (실측 부도 라벨)
+# ---------------------------------------------------------------------------
+
+def load_uci_credit_default() -> pd.DataFrame:
+    """UCI id=350 (Default of Credit Card Clients, 대만 30k) → 6피처 + 실측 부도 라벨.
+
+    원본은 카드 고객의 **다음 달 실제 부도 여부**가 라벨이다 — 합성 룰이 아닌
+    진짜 결과(outcome). 그래서 라벨이 우리 6피처로 결정론적으로 복원되지 않아
+    AUC 가 현실적 수준(~0.77)으로 나온다 (순환 누수 없음).
+
+    원본 컬럼 (X1~X23, Y):
+        X1     LIMIT_BAL  신용한도(NTD)
+        X6~X11 PAY_0..6   최근 6개월 상환상태 (-2~-1 정상, 0 리볼빙, 1~9 연체 개월)
+        X12~17 BILL_AMT   최근 6개월 청구액
+        X18~23 PAY_AMT    최근 6개월 실제 납입액
+        Y      default payment next month (1=부도 / 0=정상)
+
+    매핑은 **실제 납입 행동**에서 6피처를 유도 → 부도 결과와의 관계에 자연스런
+    불확실성이 남는다 (그래서 모델이 외울 수 없음).
+    """
+    from ucimlrepo import fetch_ucirepo
+
+    raw = fetch_ucirepo(id=350)
+    X = raw.data.features.copy()
+    y = raw.data.targets.copy()
+    c = X.columns.tolist()  # ['X1', ..., 'X23']
+
+    limit_bal = pd.to_numeric(X[c[0]], errors="coerce").fillna(0)
+    pay = X[[c[5], c[6], c[7], c[8], c[9], c[10]]].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+    bill = X[[c[11], c[12], c[13], c[14], c[15], c[16]]].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+    payamt = X[[c[17], c[18], c[19], c[20], c[21], c[22]]].apply(
+        pd.to_numeric, errors="coerce"
+    ).fillna(0)
+
+    pay_pos = pay.clip(lower=0)
+    months_late_sum = pay_pos.sum(axis=1)      # 6개월 누적 연체 개월
+    max_late = pay_pos.max(axis=1)             # 최악 연체 개월
+    delinquent_months = (pay > 0).sum(axis=1)  # 6개월 중 연체 발생 개월수
+
+    NTD = 43  # NTD → KRW 환산(대략)
+
+    df = pd.DataFrame()
+    # 연체 개월 → 일수 환산(×30), 연체 비율은 6개월 중 연체 개월 비율.
+    df["overdue_days_24m"] = (months_late_sum * 30).clip(0, 720).astype(int)
+    df["overdue_ratio"] = (delinquent_months / 6.0).round(3)
+    # 신용점수 — 연체 행동 + 한도 규모로 추정(실 납입행동 기반).
+    df["credit_score"] = (
+        720 - months_late_sum * 18 - max_late * 22 + (limit_bal // 50_000) * 6
+    ).clip(300, 950).astype(int)
+    # 예금잔액 proxy — 실제 납입액 평균(보유 유동성 신호) KRW 환산.
+    df["deposit_balance"] = (payamt.mean(axis=1) * NTD).round().astype(int)
+    # 연봉 proxy — 신용한도(소득 상관) × 환산 × 3.
+    df["annual_income"] = (limit_bal * NTD * 3).round().astype(int)
+    # 신청액 비율 proxy — 최근 청구액 / 한도(이용률).
+    util = bill[bill.columns[0]] / limit_bal.replace(0, np.nan)
+    df["request_ratio"] = util.fillna(1.0).clip(0.1, 5.0).round(3)
+
+    # 라벨 — Y=1(부도) → 0(반려), Y=0(정상) → 1(승인).
+    target_col = y.columns[0]
+    df["label"] = (
+        pd.to_numeric(y[target_col], errors="coerce").fillna(0).astype(int) == 0
+    ).astype(int)
+
+    df["_source"] = "UCI_CREDIT_DEFAULT"
+    return df
+
+
+# ---------------------------------------------------------------------------
+# 합성 데이터 — N 행  ⚠️ 순환 누수 때문에 학습에는 미사용 (교훈용 보존)
 # ---------------------------------------------------------------------------
 
 def generate_synthetic(n: int = 9000, seed: int = 42) -> pd.DataFrame:
-    """한국 페르소나 분포 기반 합성 데이터 — 6개 피처 + 룰 기반 라벨."""
+    """한국 페르소나 분포 기반 합성 데이터 — 6개 피처 + 룰 기반 라벨.
+
+    ⚠️ **순환 누수 주의** — 라벨이 아래 logit(6피처의 결정론적 함수)으로 만들어져,
+    같은 6피처로 학습한 모델이 이 수식을 역산한다 → AUC 가 비현실적으로 부풀려짐.
+    P0 개선 후 `build_training_set` 은 이 함수를 **쓰지 않는다**. 교훈 보존용으로만 남김
+    (docs/ml-loan-guide.md §7 누수 1).
+    """
     rng = np.random.default_rng(seed)
 
     credit_score = rng.normal(680, 80, n).clip(300, 950).astype(int)
@@ -199,18 +285,24 @@ def persona_sanity_set() -> pd.DataFrame:
 # 통합
 # ---------------------------------------------------------------------------
 
-def build_training_set(n_synthetic: int = 9000) -> pd.DataFrame:
-    """UCI 1k + 합성 N → 통합 학습셋."""
-    uci = load_uci_german_credit()
-    syn = generate_synthetic(n=n_synthetic)
-    combined = pd.concat([uci, syn], axis=0, ignore_index=True)
-    return combined
+def build_training_set(use_synthetic: bool = False, n_synthetic: int = 9000) -> pd.DataFrame:
+    """실측 부도 라벨 학습셋 = UCI German(1k) + UCI Credit Default(30k).
+
+    `use_synthetic=True` 면 옛 순환-합성 데이터도 섞는다(비교·재현용, 기본 False).
+    학습은 실측 라벨만 쓰는 게 P0 의 핵심.
+    """
+    german = load_uci_german_credit()
+    credit_default = load_uci_credit_default()
+    frames = [german, credit_default]
+    if use_synthetic:
+        frames.append(generate_synthetic(n=n_synthetic))
+    return pd.concat(frames, axis=0, ignore_index=True)
 
 
 if __name__ == "__main__":
-    df = build_training_set(n_synthetic=9000)
+    df = build_training_set()
     print(f"통합 행 수: {len(df)}")
-    print(f"UCI / 합성: {(df['_source'] == 'UCI').sum()} / {(df['_source'] == 'SYNTHETIC').sum()}")
+    print(f"소스 분포: {df['_source'].value_counts().to_dict()}")
     print(f"라벨 분포 (승인:1 / 반려:0): {df['label'].value_counts().to_dict()}")
     print()
     print("=== 컬럼 통계 ===")

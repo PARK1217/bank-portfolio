@@ -34,6 +34,7 @@ log = structlog.get_logger("loan_decision")
 
 _MODELS_DIR = Path(__file__).parent.parent / "scripts" / "models"
 _MODEL_CACHE: dict[str, object] = {}
+_EXPLAINER_CACHE: dict[str, object] = {}
 _FEATURE_ORDER = [
     "credit_score",
     "overdue_days_24m",
@@ -42,6 +43,17 @@ _FEATURE_ORDER = [
     "annual_income",
     "request_ratio",
 ]
+
+# 사유 표시용 한글 라벨 (frontend 도 같은 매핑 보유 — 백엔드는 원본 키도 함께 반환).
+_FEATURE_LABELS_KO = {
+    "credit_score": "신용점수",
+    "overdue_days_24m": "최근 24개월 연체일수",
+    "overdue_ratio": "연체 비율",
+    "deposit_balance": "예치 잔액",
+    "annual_income": "연 소득",
+    "request_ratio": "희망액 / 권장한도",
+}
+_TOP_REASONS = 4  # 건별 사유 상위 N개
 
 DEFAULT_MODEL = "loan_xgb_v1"      # XGBoost 가 AUC 더 높음
 THRESH_HIGH = 0.85
@@ -61,6 +73,55 @@ def _load_model(model_key: str):
     _MODEL_CACHE[model_key] = model
     log.info("loan_model_loaded", model_key=model_key, path=str(path))
     return model
+
+
+def _load_explainer(model_key: str):
+    """모델 키로 SHAP TreeExplainer lazy 로드 + 캐싱. shap 미설치/비트리 모델이면 None."""
+    if model_key in _EXPLAINER_CACHE:
+        return _EXPLAINER_CACHE[model_key]
+    explainer = None
+    try:
+        import shap
+
+        explainer = shap.TreeExplainer(_load_model(model_key))
+        log.info("loan_explainer_loaded", model_key=model_key)
+    except Exception as exc:  # shap 미설치·로지스틱 등 → 설명 없이 진행(graceful degrade)
+        log.warning("loan_explainer_unavailable", model_key=model_key, error=str(exc))
+    _EXPLAINER_CACHE[model_key] = explainer
+    return explainer
+
+
+def _build_reasons(model_key: str, features: dict) -> list[dict]:
+    """건별 SHAP 기여도 → 사유 TOP-N. shap 없으면 빈 리스트.
+
+    각 항목: feature(원본 키)·label(한글)·value(피처값)·shap(기여도)·
+    direction(+ 승인쪽 / - 반려쪽). |shap| 큰 순.
+    """
+    explainer = _load_explainer(model_key)
+    if explainer is None:
+        return []
+    try:
+        import numpy as np
+
+        X = pd.DataFrame([[features[f] for f in _FEATURE_ORDER]], columns=_FEATURE_ORDER)
+        sv = explainer.shap_values(X)
+        row = np.array(sv)[0] if np.array(sv).ndim == 2 else np.array(sv).reshape(-1)
+        pairs = sorted(
+            zip(_FEATURE_ORDER, row), key=lambda x: -abs(float(x[1]))
+        )[:_TOP_REASONS]
+        return [
+            {
+                "feature": f,
+                "label": _FEATURE_LABELS_KO.get(f, f),
+                "value": features[f],
+                "shap": round(float(s), 4),
+                "direction": "positive" if float(s) >= 0 else "negative",
+            }
+            for f, s in pairs
+        ]
+    except Exception as exc:
+        log.warning("loan_reasons_failed", model_key=model_key, error=str(exc))
+        return []
 
 
 # ---------------------------------------------------------------------------
@@ -186,7 +247,7 @@ async def predict_and_persist(
         existing = await conn.fetchrow(
             'SELECT d."DECISION_ID", d."MODEL_VERSION", d."FEATURES_JSON", d."SCORE", '
             '       d."DECISION_CD", d."THRESHOLD_HIGH", d."THRESHOLD_LOW", '
-            '       la."CUSTOMER_NO" '
+            '       d."REASONS_JSON", la."CUSTOMER_NO" '
             'FROM public."AI_LOAN_DECISION" d '
             'JOIN public."LOAN_APPLICATION" la ON la."LOAN_APP_ID" = d."APPLICATION_ID" '
             'WHERE d."APPLICATION_ID" = $1 '
@@ -200,6 +261,9 @@ async def predict_and_persist(
             features = existing["FEATURES_JSON"]
             if isinstance(features, str):
                 features = json.loads(features)
+            reasons = existing["REASONS_JSON"]
+            if isinstance(reasons, str):
+                reasons = json.loads(reasons)
             log.info(
                 "loan_decision_reused",
                 decision_id=int(existing["DECISION_ID"]),
@@ -216,6 +280,7 @@ async def predict_and_persist(
                 "threshold_high": float(existing["THRESHOLD_HIGH"]),
                 "threshold_low": float(existing["THRESHOLD_LOW"]),
                 "features": features,
+                "reasons": reasons or [],
                 "meta": {"reused": True},
             }
 
@@ -227,13 +292,16 @@ async def predict_and_persist(
     score = float(model.predict_proba(X)[:, 1][0])
     decision_cd = _decide(score)
 
+    # SHAP 건별 사유 — 점수에 가장 크게 기여한 피처 TOP-N (거절/승인 사유 고지용).
+    reasons = _build_reasons(model_key, features)
+
     pool = get_pool()
     async with pool.acquire() as conn:
         decision_id = await conn.fetchval(
             'INSERT INTO public."AI_LOAN_DECISION" '
             '("APPLICATION_ID","MODEL_VERSION","FEATURES_JSON","SCORE",'
-            ' "DECISION_CD","THRESHOLD_HIGH","THRESHOLD_LOW") '
-            "VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7) "
+            ' "DECISION_CD","THRESHOLD_HIGH","THRESHOLD_LOW","REASONS_JSON") '
+            "VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8::jsonb) "
             'RETURNING "DECISION_ID"',
             application_id,
             model_key,
@@ -242,6 +310,7 @@ async def predict_and_persist(
             decision_cd,
             THRESH_HIGH,
             THRESH_LOW,
+            json.dumps(reasons, ensure_ascii=False),
         )
 
     log.info(
@@ -251,6 +320,7 @@ async def predict_and_persist(
         model=model_key,
         score=round(score, 4),
         decision=decision_cd,
+        reason_top=reasons[0]["feature"] if reasons else None,
     )
 
     return {
@@ -263,6 +333,7 @@ async def predict_and_persist(
         "threshold_high": THRESH_HIGH,
         "threshold_low": THRESH_LOW,
         "features": features,
+        "reasons": reasons,
         "meta": extracted["meta"],
     }
 
@@ -279,6 +350,9 @@ def _to_decision_dict(r) -> dict:
     d = dict(r)
     apply_pid = d.get("APPLY_PRODUCT_ID")
     score = d.get("SCORE")
+    reasons = d.get("REASONS_JSON")
+    if isinstance(reasons, str):
+        reasons = json.loads(reasons)
     return {
         "decision_id": int(d["DECISION_ID"]),
         "application_id": int(d["APPLICATION_ID"]),
@@ -292,6 +366,7 @@ def _to_decision_dict(r) -> dict:
         "desired_amount": int(d.get("DESIRED_AMOUNT") or 0),
         "apply_product_id": int(apply_pid) if apply_pid is not None else None,
         "party_name": d.get("PARTY_NAME"),
+        "reasons": reasons or [],
     }
 
 
@@ -301,7 +376,7 @@ async def list_review_queue(limit: int = 50) -> list[dict]:
     async with pool.acquire() as conn:
         rows = await conn.fetch(
             'SELECT d."DECISION_ID", d."APPLICATION_ID", d."MODEL_VERSION", '
-            '       d."SCORE", d."CREATED_AT", '
+            '       d."SCORE", d."CREATED_AT", d."REASONS_JSON", '
             '       la."CUSTOMER_NO", la."DESIRED_AMOUNT", la."APPLY_PRODUCT_ID", '
             '       p."PARTY_NAME" '
             'FROM public."AI_LOAN_DECISION" d '
@@ -321,7 +396,7 @@ async def list_decisions(decision_cd: str | None = None, limit: int = 100) -> li
     sql = (
         'SELECT d."DECISION_ID", d."APPLICATION_ID", d."MODEL_VERSION", '
         '       d."SCORE", d."DECISION_CD", d."HUMAN_DECISION_CD", '
-        '       d."HUMAN_REVIEWED_BY", d."CREATED_AT", '
+        '       d."HUMAN_REVIEWED_BY", d."CREATED_AT", d."REASONS_JSON", '
         '       la."CUSTOMER_NO", la."DESIRED_AMOUNT", p."PARTY_NAME" '
         'FROM public."AI_LOAN_DECISION" d '
         'JOIN public."LOAN_APPLICATION" la ON la."LOAN_APP_ID" = d."APPLICATION_ID" '

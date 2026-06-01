@@ -165,6 +165,14 @@ export interface DecisionItem extends ReviewQueueItem {
   human_review_memo?: string | null;
 }
 
+export interface DecisionReason {
+  feature: string;
+  label: string;
+  value: number | string | null;
+  shap: number;
+  direction: "positive" | "negative";
+}
+
 export interface PredictResponse {
   decision_id: number;
   application_id: number;
@@ -175,6 +183,7 @@ export interface PredictResponse {
   threshold_high: number;
   threshold_low: number;
   features: Record<string, number | string | null>;
+  reasons: DecisionReason[];
   meta: Record<string, unknown>;
 }
 

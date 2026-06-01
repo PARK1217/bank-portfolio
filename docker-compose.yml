@@ -38,6 +38,8 @@ services:
       # AI_LLM_CALL_LOG 에 prompt 전문·retrieval context·response·cache·rewrite 흔적 컬럼 추가
       # (WORKBOARD §RAG 6번 — 사후 재현 추적성). fresh init 자동 적용.
       - ./db/26_llm_call_log_prompt_trace.sql:/docker-entrypoint-initdb.d/26_llm_call_log_prompt_trace.sql:ro
+      # AI_LOAN_DECISION 에 SHAP 거절/승인 사유(REASONS_JSON) 컬럼 추가. fresh init 자동 적용.
+      - ./db/29_loan_decision_reasons.sql:/docker-entrypoint-initdb.d/29_loan_decision_reasons.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
       interval: 5s

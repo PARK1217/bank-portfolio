@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Spinner } from "@/components/ui/spinner";
 import { Input } from "@/components/ui/input";
-import { api, type PredictResponse, ApiError } from "@/lib/api";
+import { api, type PredictResponse, type DecisionReason, ApiError } from "@/lib/api";
 import { decodeId, encodeId, fmtKrw } from "@/lib/utils";
 
 
@@ -150,6 +150,21 @@ export default function LoanApplicationDetailPage() {
             </Card>
           </div>
 
+          {predict.reasons && predict.reasons.length > 0 ? (
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">판단 근거 (SHAP)</CardTitle>
+                <CardDescription>
+                  이 점수에 가장 크게 기여한 피처. <span className="text-success">초록</span>=승인쪽 ·{" "}
+                  <span className="text-destructive">빨강</span>=반려쪽 으로 밀어낸 정도(|기여도|)입니다.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ReasonBars reasons={predict.reasons} />
+              </CardContent>
+            </Card>
+          ) : null}
+
           {predict.decision_cd === "HUMAN_REVIEW" ? (
             <Card>
               <CardHeader>
@@ -206,6 +221,37 @@ export default function LoanApplicationDetailPage() {
         </>
       ) : null}
     </div>
+  );
+}
+
+
+function ReasonBars({ reasons }: { reasons: DecisionReason[] }) {
+  // |shap| 최댓값 기준으로 막대 너비 정규화.
+  const maxAbs = Math.max(...reasons.map((r) => Math.abs(r.shap)), 1e-6);
+  return (
+    <ul className="space-y-2.5">
+      {reasons.map((r) => {
+        const pct = (Math.abs(r.shap) / maxAbs) * 100;
+        const positive = r.direction === "positive";
+        return (
+          <li key={r.feature} className="space-y-1">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-medium">{r.label}</span>
+              <span className={positive ? "text-success" : "text-destructive"}>
+                {positive ? "승인쪽" : "반려쪽"} {r.shap >= 0 ? "+" : ""}
+                {r.shap.toFixed(3)}
+              </span>
+            </div>
+            <div className="h-2 rounded-full bg-muted">
+              <div
+                className={`h-2 rounded-full ${positive ? "bg-success/60" : "bg-destructive/60"}`}
+                style={{ width: `${Math.max(4, pct)}%` }}
+              />
+            </div>
+          </li>
+        );
+      })}
+    </ul>
   );
 }
 

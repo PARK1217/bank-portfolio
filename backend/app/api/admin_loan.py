@@ -34,6 +34,7 @@ class PredictResponse(BaseModel):
     threshold_high: float
     threshold_low: float
     features: dict
+    reasons: list = []  # SHAP 건별 사유 TOP-N (거절/승인 근거)
     meta: dict
 
 

@@ -19,10 +19,11 @@ pyotp==2.9.0
 # Kafka (가이드 §2.4) — 타행이체 결제망 시뮬·챗봇 LLM 호출 trace
 aiokafka==0.11.0
 
-# ML 대출 자동 승인 PoC (가이드 §9.2.6) — UCI German Credit + 합성 학습
+# ML 대출 자동 승인 (가이드 §9.2.6) — UCI 실측 부도 데이터 학습 + SHAP 설명가능성
 ucimlrepo==0.0.7
 xgboost==2.1.1
 joblib==1.4.2
+shap==0.51.0
 
 # Phoenix / OTLP 트레이스 (가이드 §9.2.2 Arize Phoenix 연동) — Phoenix UI 6006 에서 RAG 트레이스 · 토큰 · 지연 시각화.
 arize-phoenix-otel==0.6.1
