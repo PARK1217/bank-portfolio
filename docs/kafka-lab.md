@@ -13,7 +13,7 @@
 | 1 | Kafka UI 도입 (lag 가시화) | ✅ 완료 | localhost:8090 에서 토픽 6 / 컨슈머그룹 6 / lag 0 실시간 확인. 파티션1·RF1 약점 눈으로 확인됨 |
 | 2 | 멱등 producer + 수동 commit + DLQ | ✅ 완료 | poison 메시지 3회 재시도 후 .dlq 격리, 컨슈머 생존(LAG 0). 역직렬화 크래시·settlement 재전달 버그도 같이 차단 |
 | 3 | settlement 파이프라인 부하(burst-drain) | ✅ 완료 | 100건 burst → ~3.3 msg/s로 drain. 단일 파티션+순차 처리+300ms 인공지연이 천장. 손실·중복·DLQ 0 |
-| 4 | Chaos — broker/consumer kill | ⬜ 예정 | — |
+| 4 | Chaos — broker/consumer kill | ✅ 완료 | 컨슈머 SIGKILL→50/50 손실0 중복0, broker kill→graceful degrade+복구, 멱등가드 skip 실증. docker kill은 restart정책 안 탐 |
 | 5 | acks·파티션 A/B 비교 | ⬜ 예정 | — |
 
 > 상태: ⬜ 예정 / 🟨 진행중 / ✅ 완료
@@ -183,15 +183,58 @@ DLQ 코드 자체는 금방 짰는데 동작 증명하는 과정에서 ①②③
 
 ---
 
-## 실험 4 — Chaos (broker / consumer kill)
+## 실험 4 — Chaos (broker / consumer kill)  ✅ 완료
 
-- **문제**: 장애 시 메시지가 사라지거나 중복되는지 검증 안 됨.
-- **변경**: 부하 도중 `docker kill bank-portfolio-kafka` → 30초 후 `docker start`. 컨슈머 kill 로 리밸런싱도 유발.
-- **측정**: 다운 동안 발생한 이체가 복구 후 모두 처리되는지 / 중복 0 / 누락 0.
-- **결과 (before → after)**:
-  - before(outbox 없음): _(채울 것 — 손실 건수 예상)_
-  - after(outbox 적용): _(채울 것)_
-- **결론 / 다음**: _(채울 것)_
+장애를 일부러 내고 손실/중복이 생기는지 봄. 3개로 나눠서 진행.
+
+### 4A — 컨슈머 SIGKILL (drain 중)
+
+settlement에 fake 50건(ref 9100000~9100049) 발행 → lag 27까지 빠졌을 때
+`docker kill bank-portfolio-backend`(처리 중 강제 종료). 각 성공 처리가 NOTIFICATION을
+ref_id로 남기므로, 끝나고 `distinct ref_id`(=손실 체크) vs `total rows`(=중복 체크) 집계.
+
+```
+kill 시점: current=126 logEnd=153 LAG=27   ← 27건 미처리
+다운 동안:  current=126 logEnd=153 LAG=27   (90초간 그대로 = 카프카가 안전 보관)
+복구 후:    current=153 logEnd=153 LAG=0    ← 마지막 커밋 지점부터 재개, 전부 처리
+집계: distinct_ids=50 / total_rows=50
+```
+→ **손실 0**(50개 다 처리), **중복 0**(각 1건). 컨슈머 죽은 동안 미처리분은 카프카에
+남아있다가 복구 후 committed offset부터 재개. 수동 commit + 영속성 덕분.
+(중복은 at-least-once라 원리상 가능하지만, kill이 메시지 경계에 떨어져 이번엔 0.
+설령 났어도 4C 멱등 가드가 막음.)
+
+**운영 메모**: `docker kill`은 exit 137이지만 `RestartCount=0` — `restart: unless-stopped`
+정책이 안 탔다. `docker compose up -d backend`로 수동 복구함. (스크립트로 자동복구 짤 거면
+`docker kill` 말고 헬스체크 기반 감시 필요.)
+
+### 4B — broker SIGKILL (graceful degrade)
+
+```
+docker kill bank-portfolio-kafka → broker exited
+다운 중 send_event() → False  (KafkaConnectionError 잡고 graceful 반환)
+backend 상태 → running         (broker 죽어도 앱은 안 죽음)
+docker compose up -d kafka → 30초 후 healthy
+복구 후 send_event() → True, 컨슈머 재연결(lag 0), fresh 메시지 정상 처리
+```
+→ broker가 죽어도 앱 전체는 유지(graceful degrade), 복구하면 컨슈머 6개 자동 재연결.
+
+### 4C — 멱등 가드 실증 (이미 SETTLED된 이체 재전달)
+
+```
+이미 SETTLED인 transfer_id=33에 settlement 메시지 발행
+→ log: settlement_already_terminal_skip transfer_id=33
+→ inter_bank_settled / reversed 없음 = 자금 변동 0
+```
+→ 재전달돼도 이미 종결된 이체는 skip. 실험2에서 우려한 "SETTLED 이체가 REVERSE되는
+자금복원 버그"가 가드로 막힌다는 걸 실제로 확인.
+
+### 정리
+
+- 손실 0 / 중복 0 / 앱 생존 / 자동 재연결 / 멱등 가드 동작 전부 확인.
+- 한계: broker가 RF=1, 1대뿐이라 **broker 디스크 자체가 깨지면** 토픽 손실(이번 테스트는
+  프로세스만 죽이고 볼륨은 살림). 진짜 무손실은 RF≥3 필요 → 실험 P3(broker 3대).
+- 데이터 오염 0 (테스트 NOTIFICATION 생성분 전부 정리).
 
 ---
 
