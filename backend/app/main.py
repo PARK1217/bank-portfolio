@@ -96,6 +96,8 @@ async def lifespan(app: FastAPI):
     await kafka_svc.start_consumer(
         kafka_svc.TOPIC_SETTLEMENT_REQUESTED,
         handle_settlement_requested,
+        concurrency=4,  # 인스턴스 분산 병렬 소비. 단일 프로세스라 ~1.6배에서 plateau
+        # → 그 이상은 백엔드 replica 여러 대 필요 (docs/kafka-lab.md 처리량 개선 로그)
     )
     await kafka_svc.start_consumer(
         kafka_svc.TOPIC_CHATBOT_LLM_CALLS,

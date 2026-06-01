@@ -14,9 +14,10 @@
 | 2 | 멱등 producer + 수동 commit + DLQ | ✅ 완료 | poison 메시지 3회 재시도 후 .dlq 격리, 컨슈머 생존(LAG 0). 역직렬화 크래시·settlement 재전달 버그도 같이 차단 |
 | 3 | settlement 파이프라인 부하(burst-drain) | ✅ 완료 | 100건 burst → ~3.3 msg/s로 drain. 단일 파티션+순차 처리+300ms 인공지연이 천장. 손실·중복·DLQ 0 |
 | 4 | Chaos — broker/consumer kill | ✅ 완료 | 컨슈머 SIGKILL→50/50 손실0 중복0, broker kill→graceful degrade+복구, 멱등가드 skip 실증. docker kill은 restart정책 안 탐 |
-| 5 | acks·파티션 A/B 비교 | ⬜ 예정 | — |
+| 처리량 개선 | 파티션·컨슈머 늘려 throughput 올리기 | 🟨 진행중 | 컨슈머4로 3.3→5.3 msg/s(1.6배), 8로 늘려도 plateau=단일프로세스 천장. 진짜 N배는 replica 필요 |
 
 > 상태: ⬜ 예정 / 🟨 진행중 / ✅ 완료
+> 실험을 체크리스트로 "완료"치는 게 목적이 아님 — 지표 하나 잡고 올리려 뭘 시도했는지가 핵심.
 
 ---
 
@@ -238,16 +239,48 @@ docker compose up -d kafka → 30초 후 healthy
 
 ---
 
-## 실험 5 — acks·파티션 A/B 비교
+## 처리량 개선 로그 (지표: settlement msg/s)
 
-- **문제**: 설정값을 감으로 정함. 안정성 vs 성능 트레이드오프를 숫자로 모름.
-- **변경**: 같은 부하에서 설정만 바꿔 측정 (guide 11.3 표 구조).
-- **결과 (before → after)**: _(채울 것)_
+실험3에서 나온 3.3 msg/s를 올려보려고 한 시도들. 같은 burst 100건으로 drain 시간만 비교.
+안 먹힌 것도 그대로 둠.
 
-  | 실험 | 설정 | P99 | 한계 VU | 손실 |
-  |---|---|---|---|---|
-  | A | acks=1, 파티션 1 | — | — | — |
-  | B | acks=all, 파티션 1 | — | — | — |
-  | C | acks=all, 파티션 4, 컨슈머 4 | — | — | — |
+| 시도 | 구성 | throughput | vs baseline |
+|---|---|---|---|
+| baseline | 파티션1, 컨슈머1 | 3.3 msg/s | — |
+| 1 | 파티션4, **컨슈머1** | 2.18 msg/s | ✗ 안 오름 |
+| 2 | 파티션4, 컨슈머4 | 5.29 msg/s | ↑ 1.6배 |
+| 3 | 파티션8, 컨슈머8 | 4.85 msg/s | = plateau |
 
-- **결론 / 다음**: _(어떤 설정을 최종 채택했고 왜)_
+### 시도 1 — 파티션만 1→4 (컨슈머 1개 그대로)
+
+`kafka-topics --alter --partitions 4`. throughput 2.18 msg/s — 안 올랐다(오히려 약간 낮음).
+컨슈머가 1개라 파티션이 4개여도 `async for`로 한 건씩 순차 처리. 4파티션 전부 같은 컨슈머
+1개에 할당됨. **파티션은 "병렬 처리할 자리"만 만들 뿐, 채울 컨슈머가 없으면 무의미.**
+
+### 시도 2 — 컨슈머 인스턴스 4개 (파티션 4개 분산)
+
+`start_consumer(..., concurrency=4)` 추가 — 같은 그룹에 컨슈머 4개 띄움. 카프카가 파티션
+0/1/2/3을 1개씩 분배(Stable, roundrobin). throughput 5.29 msg/s, **1.6배**.
+핸들러가 `await asyncio.sleep`이라 4개 loop의 sleep이 겹쳐서 빨라짐.
+
+- 함정: 처음 측정했을 때 1.58 msg/s로 **더 느렸다**. 원인은 컨슈머 4개가 3초 간격으로
+  떠서 그동안 계속 리밸런싱("Heartbeat failed ... because it is rebalancing"). Stable 된 뒤
+  재측정하니 5.29. → N개 컨슈머 순차 기동은 N번 리밸런스를 부르니, 측정은 Stable 확인 후.
+
+### 시도 3 — 파티션8 + 컨슈머8 (더 늘리면 더 빨라지나?)
+
+throughput 4.85 msg/s — 시도2(컨슈머4)와 거의 같음. **컨슈머를 두 배로 늘려도 안 올랐다.**
+병목이 파티션/컨슈머 수가 아니라는 증거. 4개든 8개든 전부 **같은 백엔드 프로세스의 한
+event loop** 위에서 도니까, 그 프로세스 처리력이 천장.
+
+### 정리
+
+- in-process로 컨슈머 늘리는 건 ~1.6배(≈5 msg/s)에서 막힘. sleep은 겹쳐도 DB·commit·
+  파이썬 실행은 단일 event loop에서 직렬화됨. (DB 풀 max_size=10이라 풀은 병목 아님 — 확인함.)
+- **진짜 N배는 백엔드 replica를 N대** 띄워야 함(프로세스/코어 분리). 그럼 카프카 컨슈머
+  그룹이 파티션을 replica들에 분배 → 선형 확장. → P3(스케일아웃) 후보.
+- 최종 설정: `concurrency=4`로 둠(1.6배는 챙기고 과한 인스턴스는 회피).
+- 재현 주의: 효과 보려면 **토픽 파티션 ≥ concurrency** 여야 함. auto-create는 1파티션이라
+  처음엔 `--alter --partitions 4` 수동(또는 startup에서 명시 생성) 필요. 안 그러면 컨슈머
+  4개여도 파티션 1개 → 1개만 일하고 3개는 놂.
+- 손실/중복/DLQ: 모든 시도에서 0 (실험2 안전 로직 유지됨).
