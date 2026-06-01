@@ -151,6 +151,24 @@ services:
       retries: 12
       start_period: 30s
 
+  kafka-ui:
+    # Provectus Kafka UI — 토픽/메시지/컨슈머 그룹 lag 가시화 (docs/kafka-lab.md 실험 1).
+    # 운영자가 브라우저로 "컨슈머가 얼마나 밀렸나(lag)" 를 눈으로 확인하는 용도.
+    # 읽기 전용 관측 도구라 broker 다운돼도 앱 흐름과 무관.
+    image: provectuslabs/kafka-ui:latest
+    container_name: bank-portfolio-kafka-ui
+    restart: unless-stopped
+    environment:
+      KAFKA_CLUSTERS_0_NAME: bank-portfolio
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      DYNAMIC_CONFIG_ENABLED: "true"
+      TZ: Asia/Seoul
+    ports:
+      - "8090:8080"  # 호스트 8090 → UI. (8080 류 흔한 포트 회피, 기존 스택 분리 관례)
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 volumes:
   postgres_data:
   kafka_data:
