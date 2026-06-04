@@ -298,3 +298,27 @@ lag 폴링 버리고, 로그의 처리 타임스탬프 first→last 간격으로
 - 재현 주의: concurrency 효과 보려면 토픽 파티션 ≥ concurrency. auto-create는 1파티션이라
   `--alter --partitions N` 수동 필요(안 하면 컨슈머만 늘고 1개만 일함).
 - 손실/중복/DLQ: 모든 시도에서 0 (실험2 안전 로직 유지).
+
+### raw 카프카 천장 측정 — 공유 병목이 카프카가 아님을 확정
+
+7-8 msg/s 공유 병목이 카프카인지 우리 핸들러인지 못 박았던 걸(위 결론) 가르려고,
+앱을 거치지 않고 카프카 내장 도구(`kafka-producer-perf-test` / `kafka-consumer-perf-test`)로
+브로커 자체의 raw 천장을 따로 쟀다. 같은 브로커(단일·RF1·Docker on Windows/WSL2).
+
+| 측정 | 조건 | 처리량 |
+|---|---|---|
+| producer | 1KB · 파티션1 · 기본배치 · acks=all (우리 settlement 토픽과 동일 토폴로지) | **6,544 msg/s** (6.4 MB/s) |
+| producer | 1KB · 파티션4 · batch64K+linger10+lz4 · acks=all | 26,874 msg/s (26 MB/s) |
+| producer | 300B · 파티션4 · 최적화 (우리 payload 크기 근접) | 53,149 msg/s |
+| consumer | 300B · 파티션4 소비 | **42,450 msg/s** (fetch만 165,661 msg/s) |
+
+- **결론: 병목은 100% 우리 컨슈머 핸들러.** 우리 토픽과 똑같은 파티션1·acks=all에서도
+  카프카는 producer 6,544 / consumer 42,450 msg/s를 뚫는다. 우리 파이프라인은 ~7 msg/s →
+  카프카는 우리가 쓰는 양의 ~6,000배를 처리. 카프카·네트워크·디스크는 무관, 핸들러 안의
+  `asyncio.sleep(100~500ms)` + DB commit이 천장이다. "공유 병목 후보=DB fsync/키쏠림"
+  중 카프카 인프라 선은 여기서 제외됨 → 다음 프로파일링은 핸들러 내부만 보면 됨.
+- 곁가지: 우리 [1KB·acks=all] 6,544가 강사님 샘플 33,311보다 낮은 건 단일 브로커 +
+  Windows/WSL2 볼륨 fsync 탓(강사님은 맥·브로커3). 결론(우리 7 msg/s와 3~4자릿수 차)엔 무관.
+- 재현: `docker exec bank-portfolio-kafka /opt/kafka/bin/kafka-producer-perf-test.sh
+  --topic perf-1p --num-records 100000 --record-size 1024 --throughput -1
+  --producer-props bootstrap.servers=localhost:9092 acks=all`. 끝나고 perf-* 토픽 삭제.
