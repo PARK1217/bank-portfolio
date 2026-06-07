@@ -1,0 +1,164 @@
+# Tx · RAG 흐름 정리 (손그림용)
+
+코드 기준으로 Tx(이체/정산)와 RAG(챗봇) 두 흐름을 그림 + 용어로 정리.
+그림 원본은 `docs/img/*.png`, 재생성은 `python docs/_gen_diagrams.py`.
+
+페이지 구조상 화면(`frontend/`, `frontend-admin/`)은 그리기만 하고 실제 처리는
+전부 `backend/app/api/* → backend/app/service/*` 에서 일어난다. Tx·RAG 둘 다 service 흐름이다.
+
+---
+
+## 1. Tx — 이체 / 정산
+
+![Tx 흐름](img/tx-flow.png)
+
+핵심 파일: `backend/app/service/transfer.py`, `backend/app/service/kafka.py`
+
+이체는 받는 은행에 따라 두 갈래로 갈린다.
+
+- **같은 은행(INTRA_BANK)** — DB 트랜잭션 하나로 잔액을 옮기고 즉시 `SETTLED`. Kafka 안 탐.
+- **타행(KFTC_SMALL / BOK_LARGE)** — 내 돈을 즉시 차감하고 `PENDING` 으로 기록한 뒤,
+  커밋 후에 Kafka 로 정산 요청을 발행한다. 사용자에겐 PENDING 으로 바로 응답하고
+  실제 정산은 컨슈머가 나중에 마무리한다.
+
+타행을 비동기로 뺀 이유는 외부 결제망 정산이 시간이 걸리기 때문. DB 커밋을 먼저 하고
+그 다음에 이벤트를 쏘는 순서(트랜잭션 경계)가 중요하다 — DB에 안 박힌 이체를
+컨슈머가 먼저 처리하는 순서 꼬임을 막는다.
+
+### 한 줄 요약
+
+> Producer가 커밋 후 `key=transfer_id` 로 메시지를 쏘면 → 해시로 파티션 배정 →
+> 토픽 파티션들에 쌓임 → Consumer Group 멤버들이 파티션을 나눠 맡아 병렬 처리 →
+> 성공 시 파티션별 offset commit(at-least-once) → 실패 시 재시도, 그래도 안 되면 DLQ.
+> 같은 이체는 같은 파티션이라 순서 보장, 중복 와도 멱등 가드라 돈 두 번 안 빠짐.
+
+### 용어
+
+| 용어 | 뜻 | 코드 |
+|------|-----|------|
+| Producer | 이벤트를 카프카에 쏘는 쪽 | `send_event` (kafka.py) |
+| Topic | 메시지가 쌓이는 채널 이름 | `transfer.settlement.requested` |
+| Consumer | 토픽에서 꺼내 처리하는 쪽 (백그라운드) | `handle_settlement_requested` |
+| offset commit (수동) | "여기까지 처리" 도장, 성공 후에만 → at-least-once (유실 0) | `enable_auto_commit=False` |
+| 멱등 (idempotent) | 중복으로 와도 결과 안 변함 | producer 멱등 + 핸들러 종결 가드 |
+| 재시도 + backoff | 실패 시 1·2·4초 쉬고 최대 3회 | `_handle_with_retry` |
+| DLQ | 3회 실패·깨진 메시지(poison pill)를 격리하는 `.dlq` 토픽 | `_to_dlq` |
+| acks=all | 복제본까지 기록돼야 성공 처리 (유실 방지) | producer 설정 |
+
+### 멱등성 3겹 방어 (인과관계 있음)
+
+1. **producer** `enable_idempotence=True` — 네트워크 재시도 시 브로커가 중복 발행 차단
+2. **consumer** 수동 offset commit → at-least-once (유실 0, 대신 재전달 가능)
+3. **핸들러** `_settlement_is_terminal` 종결 가드 — at-least-once로 재전달이 생겼으니,
+   이미 SETTLED된 건을 두 번째에 또 굴려 REVERSE되는 버그를 막는다.
+
+→ 1·2를 켜서 안전해진 대가로 3이 필요해진 구조. (docs/kafka-lab.md 실험 2)
+
+### 토픽 내부 = 파티션
+
+![Tx 파티션](img/tx-partition.png)
+
+| 용어 | 뜻 | 코드 |
+|------|-----|------|
+| Partition | 토픽을 여러 줄로 쪼갠 것. 병렬 처리의 단위 | 토픽 설정 |
+| offset | 파티션 안의 줄 번호. 도장도 파티션별로 찍음 | `TopicPartition(topic, partition): offset+1` |
+| key → 파티션 라우팅 | key를 해시해 파티션 결정. 같은 key = 같은 파티션 = 순서 보장 | `send_event(..., key=str(transfer_id))` |
+| Consumer Group | 같은 group_id 무리. 카프카가 파티션을 겹치지 않게 분배 | `gid = f"{prefix}.{group}"` |
+| concurrency | 같은 그룹에 컨슈머 N개 → 파티션 N개면 처리량 ~N배 | `start_consumer(..., concurrency=N)` |
+| Rebalance | 컨슈머가 죽거나 들어오면 파티션 재분배 | 자동 |
+
+- 순서 보장은 파티션 **안에서만**. 파티션이 다르면 전체 순서는 보장 안 됨.
+- 컨슈머가 파티션보다 많으면 남는 컨슈머는 논다 (파티션이 병렬도의 천장).
+
+---
+
+## 2. RAG — 챗봇 검색·생성
+
+![RAG 흐름](img/rag-flow.png)
+
+핵심 파일: `backend/app/service/chatbot.py`
+
+사전 준비(오프라인)로 약관/FAQ를 청킹→임베딩해 `AI_FAQ`(pgvector)에 넣어둔다.
+질문이 오면 정규화→임베딩→코사인 top-k 검색(Retriever)→거리 임계값으로 tier 분기.
+가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성, 멀면(>0.70) 거절한다.
+
+거리(distance)가 신뢰도다. 너무 멀면 LLM에게 억지로 합성시키지 않고 솔직히
+"못 찾음"으로 거절하는 게 환각 방어의 핵심. RBAC는 응답이 아니라 검색 SQL의
+`AUDIENCE_CD` 필터로 막아 직원 SOP가 고객에게 안 새게 한다.
+
+### 한 줄 요약
+
+> 약관을 청킹→임베딩해 pgvector에 미리 넣어둔다. 질문이 오면 정규화→임베딩→
+> 코사인 top-k 검색(Retriever) → 거리 임계값으로 tier 분기 → 가까우면 본문,
+> 어중간하면 근거를 넣고 LLM 생성(Generation), 멀면 거절 → Faithfulness로 평가.
+> 성능은 골든셋으로 측정하고, 하이브리드·리랭커·LLM재작성은 실험 후 기각,
+> 진짜 병목은 어휘갭(vocabulary mismatch)이라 쿼리 확장으로 간다.
+
+### 거리 → tier
+
+| 거리 | tier | 행동 | confidence |
+|------|------|------|-----------|
+| ≤ 0.30 | KEYWORD | FAQ 본문 그대로 | HIGH |
+| 0.30~0.50 | FAQ | FAQ 본문 그대로 | MEDIUM |
+| 0.50~0.70 (또는 ADMIN) | VECTOR | LLM이 약관 보고 합성 | MEDIUM/LOW |
+| > 0.70 | — | 정직한 거절 | LOW |
+
+### 용어 — 채택
+
+| 용어 | 뜻 | 코드 |
+|------|-----|------|
+| 청킹 (Chunking) | 긴 약관을 검색 가능한 조각으로 쪼개기 | 사전 준비 |
+| 임베딩 (embedding) | 문장을 vector(768)로. 의미 비슷하면 벡터도 가까움 | `_embed_query` (ko-sroberta) |
+| 정규화 (normalize) | 벡터 길이 1로. 거리 범위가 일정해져 임계값이 의미 가짐 | `normalize_embeddings=True` |
+| pgvector / 코사인 `<=>` | DB가 벡터끼리 가까운 정도 계산 | retrieve SQL |
+| Retriever | 질문 벡터와 가까운 약관 top-k(5) 가져오기 | retrieve span |
+| top-k | 가장 가까운 k개만 LLM에 넘김 (=5) | `LIMIT 5` |
+| Generation | 검색된 약관을 근거로 넣고 LLM이 답 작성 | `_llm_chat_completion` |
+| RBAC audience | 검색 단계에서 USER/ADMIN 자료 분리 | SQL `AUDIENCE_CD` |
+| 거절 (>0.70) | 너무 멀면 LLM 안 부르고 모른다 = 환각 방어 | distance 가드 |
+| 골든셋 | 정답지. 성능을 숫자로 측정하는 기준 (baseline 0.880) | `data/rag-golden.jsonl` |
+| Faithfulness | LLM 답이 검색 근거 안에 있는가 자동 평가 | `_evaluate_and_publish` |
+
+### 용어 — 실험 후 기각
+
+| 용어 | 뭐였나 | 왜 기각 |
+|------|--------|--------|
+| LLM 쿼리 재작성 | 질문을 LLM이 다시 써서 검색 | 잘 맞던 질의를 흔들어 net 손해 → 규칙 정규화만 채택 |
+| 하이브리드 검색 | 벡터 + BM25(키워드 빈도) 점수 합산 | 측정 결과 회복 0 |
+| 리랭커 (Reranker) | top-k를 정밀 모델로 재정렬 | 효과 없음 |
+| 불용어/조사/IDF 변형 | 흔한 단어 제거, 희소성 가중 | 전부 회복 0 |
+
+→ 4개 다 기각한 결론: 병목은 토큰 처리가 아니라 구어↔약관 **어휘갭**.
+사람은 "디에스알", 약관은 "DSR". 그래서 다음 실험이 쿼리 확장(query expansion).
+(docs/rag-lab.md)
+
+### 곁다리 용어
+
+| 용어 | 뜻 |
+|------|-----|
+| BM25 | 단어 빈도 기반 옛날 검색(의미 X). 하이브리드의 한 축 |
+| IDF | 흔한 단어는 덜, 희귀 단어는 더 중요하게 보는 가중치 |
+| vocabulary mismatch | 질문 어휘 ≠ 문서 어휘 → 검색 실패. RAG의 진짜 병목 |
+| query expansion | 질문에 동의어를 덧붙여 어휘갭 메우기 (다음 실험) |
+
+---
+
+## 3. 두 흐름 비교
+
+| | Tx | RAG |
+|---|----|----|
+| 모양 | 위→아래 세로 폭포 | 왼→오른 가로 컨베이어 |
+| 갈림길 | 같은 은행 / 타행 | 거리 가까움 / 멂 |
+| 불확실한 외부 | 정산망 → Kafka 비동기 | 모델 답변 → 근거 검색 |
+| 틀릴 가능성 방어 | 멱등·재시도·REVERSED 복원 | 거리 임계값·정직한 거절 |
+| 죽어도 살아남기 | Kafka down → in-process fallback | 검색 실패 → 거절 응답 |
+| 흔적 남기기 | 구조화 로그·DLQ | AI_LLM_CALL_LOG·Phoenix trace |
+
+공통 원칙: 외부/모델은 못 믿는다 → 경계를 긋고, 실패를 가정하고, 흔적을 남긴다.
+
+### 손그림 메모
+
+- Tx는 세로(Producer↓Topic↓Consumer↓핸들러, 옆구리에 DLQ 가지), RAG는 가로
+  (질문→벡터→검색 직진, 끝에서 거리로 4갈래 부채살)로 그리면 안 헷갈림.
+- 박스 안엔 영어 한 단어(Producer/Consumer/DLQ/Retriever/embedding), 밖엔 한국어 설명.
+- 기각한 것(하이브리드/리랭커)은 점선 박스로 옆에 빼두면 "실험해서 골라낸 설계"가 보인다.

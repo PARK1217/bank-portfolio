@@ -1,0 +1,190 @@
+# -*- coding: utf-8 -*-
+"""Tx / RAG 설명용 손그림 참고 다이어그램 생성기.
+matplotlib 으로 docs/img/*.png 3장 출력. 한글=맑은 고딕.
+재생성: python docs/_gen_diagrams.py
+"""
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
+
+plt.rcParams["font.family"] = "Malgun Gothic"
+plt.rcParams["axes.unicode_minus"] = False
+
+OUT = __file__.rsplit("/", 1)[0].rsplit("\\", 1)[0] + "/img"
+import os
+OUT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "img")
+
+# 색
+C_BLUE = "#dbeafe"; E_BLUE = "#2563eb"
+C_GREEN = "#dcfce7"; E_GREEN = "#16a34a"
+C_AMBER = "#fef3c7"; E_AMBER = "#d97706"
+C_RED = "#fee2e2"; E_RED = "#dc2626"
+C_GRAY = "#f1f5f9"; E_GRAY = "#64748b"
+C_PURP = "#ede9fe"; E_PURP = "#7c3aed"
+
+
+def box(ax, x, y, w, h, text, fc=C_BLUE, ec=E_BLUE, fs=11, bold=False, ls="-", tc="#0f172a"):
+    p = FancyBboxPatch((x - w / 2, y - h / 2), w, h,
+                       boxstyle="round,pad=0.3,rounding_size=1.2",
+                       linewidth=1.8, edgecolor=ec, facecolor=fc, linestyle=ls, zorder=2)
+    ax.add_patch(p)
+    ax.text(x, y, text, ha="center", va="center", fontsize=fs,
+            fontweight="bold" if bold else "normal", color=tc, zorder=3, linespacing=1.35)
+
+
+def arrow(ax, x1, y1, x2, y2, label=None, ec=E_GRAY, fs=9.5, rad=0.0, lx=None, ly=None):
+    a = FancyArrowPatch((x1, y1), (x2, y2),
+                        arrowstyle="-|>", mutation_scale=16, linewidth=1.6,
+                        color=ec, connectionstyle=f"arc3,rad={rad}", zorder=1)
+    ax.add_patch(a)
+    if label:
+        mx = lx if lx is not None else (x1 + x2) / 2
+        my = ly if ly is not None else (y1 + y2) / 2
+        ax.text(mx, my, label, ha="center", va="center", fontsize=fs, color="#475569",
+                bbox=dict(boxstyle="round,pad=0.2", fc="white", ec="none"), zorder=4)
+
+
+def new_ax(w, h, title):
+    fig, ax = plt.subplots(figsize=(w, h))
+    ax.set_xlim(0, 100); ax.set_ylim(0, 100); ax.axis("off")
+    ax.text(50, 98, title, ha="center", va="top", fontsize=16, fontweight="bold", color="#0f172a")
+    return fig, ax
+
+
+# ============================================================
+# 1) Tx 흐름 (세로 폭포)
+# ============================================================
+fig, ax = new_ax(11, 15, "Tx — 이체 / 정산 흐름")
+
+box(ax, 50, 92, 34, 5, "이체 요청  (transfer/page.tsx)", C_GRAY, E_GRAY, 11, True)
+arrow(ax, 50, 89.5, 50, 86.5, "POST /api/transfer")
+box(ax, 50, 83, 44, 6, "transfer.py · execute_transfer()\n멱등키(idempotency) 중복 검사", C_BLUE, E_BLUE, 10.5)
+arrow(ax, 50, 80, 50, 77)
+box(ax, 50, 74, 24, 5, "어느 은행?", C_AMBER, E_AMBER, 12, True)
+
+# 왼쪽: 같은 은행 (동기)
+arrow(ax, 42, 73.5, 22, 67, "같은 은행", rad=-0.15)
+box(ax, 20, 62, 30, 9, "DB 트랜잭션 (원자적)\n내 잔액 -  /  상대 +\nstatus = SETTLED", C_GREEN, E_GREEN, 10)
+arrow(ax, 20, 57.5, 20, 52)
+box(ax, 20, 48, 26, 6, "즉시 완료\ncomplete 화면", C_GREEN, E_GREEN, 10.5, True)
+
+# 오른쪽: 타행 (비동기)
+arrow(ax, 58, 73.5, 74, 70, "타행", rad=0.15)
+box(ax, 76, 65, 34, 9, "DB 트랜잭션  (트랜잭션 경계)\n내 잔액 즉시 차감\nstatus = PENDING", C_AMBER, E_AMBER, 10)
+ax.text(76, 59.2, "→ 사용자에겐 PENDING 즉시 응답", ha="center", fontsize=8.5, color="#92400e", style="italic")
+arrow(ax, 76, 60.3, 76, 56.5, "커밋 후 발행")
+box(ax, 76, 53, 36, 7, "PRODUCER\nsend_event(key = transfer_id)\n멱등 producer · acks=all", C_PURP, E_PURP, 9.5)
+arrow(ax, 76, 49.5, 76, 46.5)
+box(ax, 76, 43, 36, 5.5, "TOPIC\ntransfer.settlement.requested", C_PURP, E_PURP, 9.5, True)
+arrow(ax, 76, 40.2, 76, 37.2)
+box(ax, 76, 33.5, 38, 7, "CONSUMER  (group · 백그라운드)\n수동 offset commit\n= at-least-once (유실 0)", C_PURP, E_PURP, 9.5)
+arrow(ax, 76, 30, 76, 27)
+box(ax, 76, 23, 38, 7.5, "핸들러 handle_settlement_requested\n① 멱등 가드 (끝난건 skip)\n② sleep + 성공률 주사위", C_BLUE, E_BLUE, 9.5)
+
+# 결과 두 갈래
+arrow(ax, 67, 19.5, 50, 13, "성공", ec=E_GREEN, rad=-0.1)
+box(ax, 38, 9, 30, 6, "status = SETTLED\n(+ 완료 알림)", C_GREEN, E_GREEN, 10, True)
+arrow(ax, 85, 19.5, 96, 13, "실패", ec=E_RED, rad=0.1, lx=93, ly=17)
+box(ax, 84, 9, 28, 6, "REVERSED\n돈 복원 (+ 알림)", C_RED, E_RED, 10, True)
+
+# DLQ 가지
+arrow(ax, 95, 23, 99, 33, "핸들러 3회\n재시도 실패", ec=E_RED, rad=0.25, lx=99.5, ly=29, fs=8)
+box(ax, 95, 40, 22, 7, ".dlq 토픽\nDLQ 격리\n(poison pill)", C_RED, E_RED, 9, True, ls="--")
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUT, "tx-flow.png"), dpi=150, bbox_inches="tight", facecolor="white")
+plt.close(fig)
+
+# ============================================================
+# 2) Tx — 토픽 내부 = 파티션
+# ============================================================
+fig, ax = new_ax(11, 8.5, "Tx — 토픽 안 = 파티션 (병렬 처리의 단위)")
+
+# 토픽 큰 박스
+box(ax, 50, 70, 80, 30, "", "#faf5ff", E_PURP, 10)
+ax.text(50, 82, "TOPIC : transfer.settlement.requested", ha="center", fontsize=12,
+        fontweight="bold", color=E_PURP)
+
+# 파티션 3줄 (offset 셀)
+def partition_row(y, name, n):
+    ax.text(18, y, name, ha="right", va="center", fontsize=10, fontweight="bold", color="#6d28d9")
+    for i in range(n):
+        bx = 24 + i * 9
+        box(ax, bx, y, 7, 4, f"off {i}", "white", E_PURP, 8)
+
+partition_row(76, "파티션 0 :", 5)
+partition_row(70, "파티션 1 :", 3)
+partition_row(64, "파티션 2 :", 4)
+
+ax.text(50, 58, "key = transfer_id 를 해시 → 어느 파티션에 넣을지 결정  (같은 key = 같은 파티션 = 순서 보장)",
+        ha="center", fontsize=9.5, color="#475569",
+        bbox=dict(boxstyle="round,pad=0.3", fc="#fef3c7", ec=E_AMBER))
+
+# 컨슈머 그룹
+for i, x in enumerate([24, 50, 76]):
+    arrow(ax, x, 62, x, 40, ec=E_PURP)
+    box(ax, x, 34, 22, 7, f"Consumer {i}\n(concurrency)", C_PURP, E_PURP, 9.5)
+box(ax, 50, 22, 80, 6, "Consumer Group  —  카프카가 파티션을 멤버끼리 겹치지 않게 분배 (파티션 N개 = 병렬도 N배)",
+    C_GRAY, E_GRAY, 9.5)
+ax.text(50, 12, "offset = 파티션 안의 줄 번호.  처리 성공 후에만 '여기까지' 도장(commit) → at-least-once",
+        ha="center", fontsize=9, color="#475569")
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUT, "tx-partition.png"), dpi=150, bbox_inches="tight", facecolor="white")
+plt.close(fig)
+
+# ============================================================
+# 3) RAG 흐름
+# ============================================================
+fig, ax = new_ax(12, 13, "RAG — 챗봇 검색·생성 흐름")
+
+# 오프라인 준비 띠
+box(ax, 50, 91, 92, 7, "", "#f8fafc", E_GRAY, 9, ls="--")
+ax.text(7, 94, "사전 준비\n(오프라인)", ha="left", fontsize=8.5, color="#64748b", style="italic")
+box(ax, 27, 91, 22, 4.5, "약관 / FAQ (.md)", "white", E_GRAY, 9)
+arrow(ax, 38.5, 91, 44, 91, "청킹", fs=8.5)
+box(ax, 53, 91, 14, 4.5, "임베딩", "white", E_GRAY, 9)
+arrow(ax, 60.5, 91, 66, 91)
+box(ax, 78, 91, 22, 4.5, "AI_FAQ (pgvector)", "white", E_PURP, 9)
+
+# 온라인
+box(ax, 14, 80, 20, 5, "질문", C_GRAY, E_GRAY, 11, True)
+arrow(ax, 14, 77.5, 14, 73.5)
+box(ax, 18, 69, 34, 6, "① 쿼리 정규화 (+ 확장)\n\"디에스알\" → \"DSR\"", C_BLUE, E_BLUE, 9.5)
+arrow(ax, 35, 69, 47, 69, "② 임베딩", fs=9)
+box(ax, 64, 69, 30, 6, "벡터 vector(768)\n정규화(normalize)", C_BLUE, E_BLUE, 9.5)
+arrow(ax, 64, 66, 50, 60, rad=0.1)
+
+box(ax, 50, 55, 56, 8, "③ RETRIEVER (검색)\npgvector 코사인거리 <=>  ·  top-k = 5\n+ RBAC audience 필터", C_PURP, E_PURP, 10)
+
+# 기각 곁가지 (점선)
+box(ax, 92, 55, 14, 7, "하이브리드\n· 리랭커\n(실험→기각)", "#f8fafc", E_RED, 8, ls="--", tc="#b91c1c")
+arrow(ax, 78, 55, 85, 55, ec=E_RED, rad=0)
+
+arrow(ax, 50, 51, 50, 47)
+box(ax, 50, 43.5, 40, 5.5, "④ distance(거리) = 신뢰도 ?", C_AMBER, E_AMBER, 11, True)
+
+# tier 4갈래
+arrow(ax, 33, 42, 16, 33, "≤ 0.30", ec=E_GREEN, rad=-0.1)
+box(ax, 13, 28, 22, 7, "KEYWORD\n본문 그대로\n(HIGH)", C_GREEN, E_GREEN, 9, True)
+arrow(ax, 42, 41, 38, 33, "0.30~0.50", ec=E_GREEN, fs=8.5)
+box(ax, 37, 28, 20, 7, "FAQ\n본문 그대로\n(MEDIUM)", C_GREEN, E_GREEN, 9, True)
+arrow(ax, 58, 41, 62, 33, "0.50~0.70\n또는 ADMIN", ec=E_BLUE, fs=8)
+box(ax, 64, 28, 22, 7, "VECTOR\nLLM 합성 필요", C_BLUE, E_BLUE, 9.5, True)
+arrow(ax, 67, 42, 90, 35, "> 0.70", ec=E_RED, rad=0.1)
+box(ax, 91, 30, 16, 7, "⑤ 거절\n\"못 찾음\"\n환각 방어", C_RED, E_RED, 9, True)
+
+# 생성
+arrow(ax, 64, 24.5, 64, 20)
+box(ax, 64, 16, 40, 7, "⑥ Generation (LLM)\n프롬프트 = 시스템 + 검색된 약관\n(캐시 hit면 LLM 스킵)", C_PURP, E_PURP, 9.5)
+box(ax, 33, 6, 52, 6, "답변 + sources(근거) + actions(버튼)\n+ Faithfulness 평가 · trace 기록", C_GREEN, E_GREEN, 10, True)
+arrow(ax, 13, 24.5, 20, 9.2, ec=E_GREEN, rad=-0.15)   # KEYWORD → 답변
+arrow(ax, 37, 24.5, 33, 9.2, ec=E_GREEN, rad=0.1)     # FAQ → 답변
+arrow(ax, 58, 12.5, 48, 9.2, ec=E_PURP, rad=0.1)      # Generation → 답변
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUT, "rag-flow.png"), dpi=150, bbox_inches="tight", facecolor="white")
+plt.close(fig)
+
+print("OK:", os.listdir(OUT))
