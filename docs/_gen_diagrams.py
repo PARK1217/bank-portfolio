@@ -148,17 +148,19 @@ box(ax, 53, 91, 14, 4.5, "임베딩", "white", E_GRAY, 9)
 arrow(ax, 60.5, 91, 66, 91)
 box(ax, 78, 91, 22, 4.5, "AI_FAQ (pgvector)", "white", E_PURP, 9)
 
-# 온라인
-box(ax, 14, 80, 20, 5, "질문", C_GRAY, E_GRAY, 11, True)
-arrow(ax, 14, 77.5, 14, 73.5)
+# 온라인 — 신원(audience)은 질문 받기 전, 인증에서 이미 확정됨
+box(ax, 16, 84, 27, 5.5, "로그인 / 엔드포인트에서\n신원 확정 (USER / ADMIN)", C_GREEN, E_GREEN, 8.5, True)
+arrow(ax, 14, 81.2, 14, 78.3, "audience\n들고", fs=7, lx=7, ly=79.7)
+box(ax, 14, 76, 20, 4.5, "질문", C_GRAY, E_GRAY, 11, True)
+arrow(ax, 14, 73.6, 14, 72.2)
 box(ax, 18, 69, 34, 6, "① 쿼리 정규화 (+ 확장)\n\"디에스알\" → \"DSR\"", C_BLUE, E_BLUE, 9.5)
 arrow(ax, 35, 69, 47, 69, "② 임베딩", fs=9)
 box(ax, 64, 69, 30, 6, "벡터 vector(768)\n정규화(normalize)", C_BLUE, E_BLUE, 9.5)
 arrow(ax, 64, 66, 56, 60, rad=0.1)
 
-# 권한 체크 (audience) — 검색 범위를 권한별로 분리
-box(ax, 12, 55, 20, 10, "권한 체크 (audience)\nUSER : USER·BOTH\nADMIN : +ADMIN(SOP)", C_AMBER, E_AMBER, 8.5, True)
-arrow(ax, 22, 55, 25, 55, ec=E_AMBER, lx=23.5, ly=57)
+# 앞단에서 정해진 신원(audience)으로 검색 범위만 좁힘 (여기서 새로 체크 X)
+box(ax, 12, 55, 21, 11, "정해진 권한(audience)으로\n검색 범위 적용\nUSER : USER·BOTH\nADMIN : +ADMIN(SOP)", C_AMBER, E_AMBER, 8, True)
+arrow(ax, 22.5, 55, 25, 55, ec=E_AMBER)
 
 box(ax, 52, 55, 50, 8, "③ RETRIEVER (검색)\npgvector 코사인거리 <=>  ·  top-k = 5\nWHERE AUDIENCE_CD = 권한 범위", C_PURP, E_PURP, 9.5)
 ax.text(13, 47, "ADMIN 전용 자료(SOP)는\nUSER 검색결과에 안 섞임", ha="center", fontsize=7.5, color="#92400e", style="italic", linespacing=1.3)

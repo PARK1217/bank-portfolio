@@ -79,23 +79,28 @@
 핵심 파일: `backend/app/service/chatbot.py`
 
 사전 준비(오프라인)로 약관/FAQ를 청킹→임베딩해 `AI_FAQ`(pgvector)에 넣어둔다.
-질문이 오면 정규화→임베딩→**권한 체크(audience)로 검색 범위 결정**→코사인 top-k 검색(Retriever)
-→거리 임계값으로 tier 분기. 가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성,
-멀면(>0.70) 거절한다.
+질문이 오면 정규화→임베딩→코사인 top-k 검색(Retriever)→거리 임계값으로 tier 분기.
+가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성, 멀면(>0.70) 거절한다.
 
-권한 체크는 별도 단계다. USER는 `USER·BOTH` 자료만, ADMIN은 `+ADMIN(SOP)` 까지 검색 범위에
-들어간다. RBAC는 응답을 가리는 게 아니라 검색 SQL의 `AUDIENCE_CD` 필터로 처음부터 막아
-직원 SOP가 고객에게 안 섞이게 한다.
+**권한(audience)은 두 단계로 나뉜다 — 함수 안에서 새로 체크하는 게 아니다.**
+
+1. **신원 확정 = 질문 받기 전, 인증에서.** 어느 엔드포인트로 들어오느냐로 결정된다.
+   고객 `/api/chatbot`(`current_customer`)은 `audience="USER"`, 직원 `/api/admin/chatbot`
+   (`require_admin`)은 `audience="ADMIN"`. 이 값이 질문과 함께 `chat_send` 로 들어온다.
+2. **검색 범위 적용 = 검색하는 시점.** 이미 들고 있는 audience 로 SQL `WHERE AUDIENCE_CD`
+   범위를 좁힌다. USER는 `USER·BOTH`, ADMIN은 `+ADMIN(SOP)`. 응답을 가리는 게 아니라
+   검색 단계에서 처음부터 막아 직원 SOP가 고객에게 안 섞이게 한다 (답변 직전 체크 아님).
 
 거리(distance)가 신뢰도다. 너무 멀면 LLM에게 억지로 합성시키지 않고 솔직히
 "못 찾음"으로 거절하는 게 환각 방어의 핵심.
 
 ### 한 줄 요약
 
-> 약관을 청킹→임베딩해 pgvector에 미리 넣어둔다. 질문이 오면 정규화→임베딩→
-> **권한 체크(audience)로 검색 범위 결정** → 코사인 top-k 검색(Retriever) →
-> 거리 임계값으로 tier 분기 → 가까우면 본문, 어중간하면 근거를 넣고 LLM 생성(Generation),
-> 멀면 거절 → Faithfulness로 평가. 성능은 골든셋으로 측정하고,
+> 약관을 청킹→임베딩해 pgvector에 미리 넣어둔다. 신원(USER/ADMIN)은 **인증 단계에서 먼저
+> 확정**돼 audience로 들어온다. 질문이 오면 정규화→임베딩→**검색 시점에 그 권한으로 범위 적용**→
+> 코사인 top-k 검색(Retriever) → 거리 임계값으로 tier 분기 → 가까우면 본문,
+> 어중간하면 근거를 넣고 LLM 생성(Generation), 멀면 거절 → Faithfulness로 평가.
+> 성능은 골든셋으로 측정하고,
 > 하이브리드·리랭커·LLM재작성은 실험 후 기각, 진짜 병목은 어휘갭(vocabulary mismatch)이라
 > 쿼리 확장으로 간다.
 
@@ -119,7 +124,7 @@
 | Retriever | 질문 벡터와 가까운 약관 top-k(5) 가져오기 | retrieve span |
 | top-k | 가장 가까운 k개만 LLM에 넘김 (=5) | `LIMIT 5` |
 | Generation | 검색된 약관을 근거로 넣고 LLM이 답 작성 | `_llm_chat_completion` |
-| RBAC audience | 검색 단계에서 USER/ADMIN 자료 분리 | SQL `AUDIENCE_CD` |
+| RBAC audience | 신원은 인증(엔드포인트)에서 확정 → 검색 시점에 그 권한으로 범위 적용 | `current_customer`/`require_admin` → SQL `AUDIENCE_CD` |
 | 거절 (>0.70) | 너무 멀면 LLM 안 부르고 모른다 = 환각 방어 | distance 가드 |
 | 골든셋 | 정답지. 성능을 숫자로 측정하는 기준 (baseline 0.880) | `data/rag-golden.jsonl` |
 | Faithfulness | LLM 답이 검색 근거 안에 있는가 자동 평가 | `_evaluate_and_publish` |
