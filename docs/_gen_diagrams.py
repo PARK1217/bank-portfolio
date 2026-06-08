@@ -57,7 +57,9 @@ def new_ax(w, h, title):
 # ============================================================
 fig, ax = new_ax(11, 15, "Tx — 이체 / 정산 흐름")
 
-box(ax, 50, 92, 34, 5, "이체 요청  (transfer/page.tsx)", C_GRAY, E_GRAY, 11, True)
+ax.text(50, 95.5, "이체 화면 검증(한도·잔액·계좌검증) 통과 후 — tx-precheck 그림 참고",
+        ha="center", fontsize=8, color="#64748b", style="italic")
+box(ax, 50, 92, 34, 5, "이체 실행 요청  (transfer/confirm)", C_GRAY, E_GRAY, 11, True)
 arrow(ax, 50, 89.5, 50, 86.5, "POST /api/transfer")
 box(ax, 50, 83, 44, 6, "transfer.py · execute_transfer()\n멱등키(idempotency) 중복 검사", C_BLUE, E_BLUE, 10.5)
 arrow(ax, 50, 80, 50, 77)
@@ -94,6 +96,45 @@ box(ax, 95, 40, 22, 7, ".dlq 토픽\nDLQ 격리\n(poison pill)", C_RED, E_RED, 9
 
 fig.tight_layout()
 fig.savefig(os.path.join(OUT, "tx-flow.png"), dpi=150, bbox_inches="tight", facecolor="white")
+plt.close(fig)
+
+# ============================================================
+# 1b) Tx — 이체 화면 검증 (이체 실행 전)
+# ============================================================
+fig, ax = new_ax(11, 12, "Tx (실행 전) — 이체 화면 검증")
+
+box(ax, 50, 94, 36, 4.5, "이체 화면  (transfer/page.tsx)", C_GRAY, E_GRAY, 10.5, True)
+arrow(ax, 50, 91.7, 50, 88.7, "GET /api/transfer/init  (TR-001)", fs=8)
+box(ax, 50, 85, 58, 5.5, "① 출금계좌 잔액 + 이체한도(1일/1회) 조회 → 화면 표시\nbalance · daily/once limit", C_BLUE, E_BLUE, 9)
+arrow(ax, 50, 82, 50, 79, "금액·받는계좌 입력", fs=8)
+box(ax, 50, 75.5, 24, 4.5, "받는 은행?", C_AMBER, E_AMBER, 11, True)
+
+# 계좌 검증 — 당행 / 타행 분기 (POST /verify-account)
+arrow(ax, 40, 75, 22, 68, "당행(098)", ec=E_GREEN, rad=-0.12)
+box(ax, 19, 62.5, 30, 7, "② 계좌검증 — 당행\nDB 즉시 조회\n_verify_intra_bank", C_GREEN, E_GREEN, 9)
+
+arrow(ax, 60, 75, 76, 69, "타행", ec=E_PURP, rad=0.12)
+box(ax, 79, 64, 34, 7.5, "② 계좌검증 — 타행\nKafka request-reply\nsend_event(verify.requested)", C_PURP, E_PURP, 8.5)
+arrow(ax, 79, 60, 79, 56.5, ec=E_PURP)
+box(ax, 79, 51.5, 34, 7, "외부은행 시뮬 컨슈머\n→ verify.replies 회신\ncorrelation_id Future · 3s", C_PURP, E_PURP, 8.5)
+ax.text(79, 46.5, "타임아웃·브로커다운 시 진행 허용 (후속 reverse)", ha="center",
+        fontsize=7.5, color="#7c3aed", style="italic")
+
+# 검증 결과 합류
+arrow(ax, 19, 59, 42, 42, ec=E_GREEN, rad=0.1)
+arrow(ax, 79, 48, 58, 42, ec=E_PURP, rad=0.1)
+box(ax, 50, 38.5, 48, 5, "예금주·계좌 존재 확인 — 없으면 거부 (422)", C_GRAY, E_GRAY, 9, True)
+arrow(ax, 50, 36, 50, 33)
+box(ax, 50, 29.5, 52, 5, "③ 화면 체크 :  금액 ≤ 잔액 ?   ·   ≤ 한도 ?", C_AMBER, E_AMBER, 9.5, True)
+arrow(ax, 50, 27, 50, 23.5, "PIN/비밀번호 입력", fs=8)
+box(ax, 50, 19.5, 52, 5.5, "이체 실행  POST /api/transfer  (TR-002)\nexecute_transfer() · Idempotency-Key 필수", C_GREEN, E_GREEN, 9, True)
+ax.text(50, 13.5, "실행 단계에서 서버가 다시 검증 :  멱등키 → PIN → 출금계좌 본인 → 입금계좌 재검증 → 잔액(FOR UPDATE)",
+        ha="center", fontsize=7.5, color="#475569", style="italic")
+arrow(ax, 50, 16.7, 50, 9.5, ec=E_GRAY)
+box(ax, 50, 6, 38, 4.5, "→ tx-flow (채널 분기 · 정산)", "#f8fafc", E_GRAY, 9, True, ls="--")
+
+fig.tight_layout()
+fig.savefig(os.path.join(OUT, "tx-precheck.png"), dpi=150, bbox_inches="tight", facecolor="white")
 plt.close(fig)
 
 # ============================================================

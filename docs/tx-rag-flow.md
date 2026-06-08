@@ -10,9 +10,35 @@
 
 ## 1. Tx — 이체 / 정산
 
-![Tx 흐름](img/tx-flow.png)
+핵심 파일: `backend/app/service/transfer.py`, `backend/app/service/account_verify.py`,
+`backend/app/service/kafka.py`, `backend/app/api/transfer.py`
 
-핵심 파일: `backend/app/service/transfer.py`, `backend/app/service/kafka.py`
+### 1-0. 이체 화면 검증 (실행 전)
+
+![Tx 이체 화면 검증](img/tx-precheck.png)
+
+실제 이체를 쏘기 전에 **이체 화면에서 먼저 검증**한다.
+
+1. **이체 화면 진입** `GET /api/transfer/init` (TR-001) → 출금계좌 **잔액 + 이체한도**(1일/1회)를
+   조회해 화면에 표시. (`balance`, `daily_transfer_limit`, `daily_withdraw_limit`)
+2. **입금계좌·예금주 검증** `POST /api/transfer/verify-account` → 받는 은행으로 갈림:
+   - **당행(098)** = DB 즉시 조회 (`_verify_intra_bank`)
+   - **타행** = Kafka **request-reply**. `verify.requested` 발행 → `correlation_id` 로 매칭한
+     Future 를 3초 await, 외부은행 시뮬 컨슈머가 `verify.replies` 로 회신. 타임아웃·브로커
+     다운이면 진행 허용(후속 reverse).
+   - 계좌가 없으면 거부(422), 예금주 불일치는 경고.
+3. **화면 체크** — 금액 ≤ 잔액? ≤ 한도? → 통과하면 PIN/비밀번호 입력 후 실행.
+
+실행(`POST /api/transfer`, TR-002) 단계에서 서버가 **다시** 검증한다:
+멱등키 → PIN/비밀번호(`_verify_pin_or_password`) → 출금계좌 본인 → 입금계좌 재검증 →
+잔액(`FOR UPDATE` 행 잠금 + 부족 시 거부). 화면 체크는 UX, 실제 차단은 서버.
+
+> 한도는 `/init` 이 화면에 내려주는 값으로 화면에서 체크하고, **잔액은 서버가 트랜잭션
+> 안에서 `FOR UPDATE` 로 최종 차단**한다. 계좌검증은 당행=DB / 타행=Kafka 왕복으로 갈린다.
+
+### 1-1. 이체 실행 · 정산
+
+![Tx 흐름](img/tx-flow.png)
 
 이체는 받는 은행에 따라 두 갈래로 갈린다.
 
@@ -44,6 +70,10 @@
 | 재시도 + backoff | 실패 시 1·2·4초 쉬고 최대 3회 | `_handle_with_retry` |
 | DLQ | 3회 실패·깨진 메시지(poison pill)를 격리하는 `.dlq` 토픽 | `_to_dlq` |
 | acks=all | 복제본까지 기록돼야 성공 처리 (유실 방지) | producer 설정 |
+| init (한도·잔액) | 이체화면 진입 시 잔액·이체한도(1일/1회) 조회해 표시 | `GET /init` (TR-001) |
+| 계좌검증 | 입금계좌·예금주 확인. 당행=DB / 타행=Kafka 왕복 | `verify_account` |
+| request-reply | 타행 검증: 요청 발행 후 `correlation_id` 로 회신 매칭(3s) | `register_reply`/`resolve_reply` |
+| 잔액 차단 | 실행 시 `FOR UPDATE` 행 잠금 + 부족 시 거부 (최종 차단=서버) | `_process_intra/inter_bank` |
 
 ### 멱등성 3겹 방어 (인과관계 있음)
 
