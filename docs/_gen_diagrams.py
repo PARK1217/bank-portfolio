@@ -142,11 +142,14 @@ fig, ax = new_ax(12, 13, "RAG — 챗봇 검색·생성 흐름")
 # 오프라인 준비 띠
 box(ax, 50, 91, 92, 7, "", "#f8fafc", E_GRAY, 9, ls="--")
 ax.text(7, 94, "사전 준비\n(오프라인)", ha="left", fontsize=8.5, color="#64748b", style="italic")
-box(ax, 27, 91, 22, 4.5, "약관 / FAQ (.md)", "white", E_GRAY, 9)
-arrow(ax, 38.5, 91, 44, 91, "청킹", fs=8.5)
-box(ax, 53, 91, 14, 4.5, "임베딩", "white", E_GRAY, 9)
-arrow(ax, 60.5, 91, 66, 91)
-box(ax, 78, 91, 22, 4.5, "AI_FAQ (pgvector)", "white", E_PURP, 9)
+box(ax, 24, 91, 28, 4.5, "약관·FAQ·상품·SOP (.md)", "white", E_GRAY, 8)
+arrow(ax, 38.5, 91, 45, 91, "청킹", fs=8)
+box(ax, 57, 91, 20, 5, "임베딩\nko-sroberta · 768d", "white", E_GRAY, 8)
+arrow(ax, 67.5, 91, 72, 91)
+box(ax, 84, 91, 22, 4.5, "AI_FAQ (pgvector)", "white", E_PURP, 8)
+ax.text(60, 86.3, "청킹 = 규칙 기반 (약관 ## 조항 / FAQ Q&A 단위)   ·   "
+        "임베딩 = jhgan/ko-sroberta-multitask (범용 한국어 768d)",
+        ha="center", fontsize=6.8, color="#64748b", style="italic")
 
 # 온라인 — 신원(audience)은 질문 받기 전, 인증에서 이미 확정됨
 box(ax, 16, 84, 27, 5.5, "로그인 / 엔드포인트에서\n신원 확정 (USER / ADMIN)", C_GREEN, E_GREEN, 8.5, True)
@@ -155,7 +158,7 @@ box(ax, 14, 76, 20, 4.5, "질문", C_GRAY, E_GRAY, 11, True)
 arrow(ax, 14, 73.6, 14, 72.2)
 box(ax, 18, 69, 34, 6, "① 쿼리 정규화 (+ 확장)\n\"디에스알\" → \"DSR\"", C_BLUE, E_BLUE, 9.5)
 arrow(ax, 35, 69, 47, 69, "② 임베딩", fs=9)
-box(ax, 64, 69, 30, 6, "벡터 vector(768)\n정규화(normalize)", C_BLUE, E_BLUE, 9.5)
+box(ax, 64, 69, 32, 7, "ko-sroberta (768d) 임베딩\n정규화(normalize)\n= 인덱싱과 같은 모델", C_BLUE, E_BLUE, 8.5)
 arrow(ax, 64, 66, 56, 60, rad=0.1)
 
 # 앞단에서 정해진 신원(audience)으로 검색 범위만 좁힘 (여기서 새로 체크 X)

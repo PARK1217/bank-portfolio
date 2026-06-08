@@ -78,9 +78,17 @@
 
 핵심 파일: `backend/app/service/chatbot.py`
 
-사전 준비(오프라인)로 약관/FAQ를 청킹→임베딩해 `AI_FAQ`(pgvector)에 넣어둔다.
+사전 준비(오프라인)로 약관·FAQ·상품·SOP를 청킹→임베딩해 `AI_FAQ`(pgvector)에 넣어둔다.
 질문이 오면 정규화→임베딩→코사인 top-k 검색(Retriever)→거리 임계값으로 tier 분기.
 가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성, 멀면(>0.70) 거절한다.
+
+**청킹·임베딩 방식 (그림 오프라인 띠):**
+- **청킹 = 규칙 기반 (모델 아님).** 약관은 마크다운 `## 조항` 단위로 절(clause)별,
+  FAQ는 카테고리/질문 정규식으로 Q&A 단위, 직원 SOP는 도메인 키워드 정규식 필터
+  (`_parse_terms`/`_parse_faq` in chatbot.py, `data/admin-sop/build_chunks.py`).
+- **임베딩 = `jhgan/ko-sroberta-multitask`** (sentence-transformers, 범용 한국어, 768d).
+  인덱싱(`build_embeddings.py`)과 쿼리(`_embed_query`)에 **같은 모델**을 써야 같은 벡터공간에서
+  코사인 비교가 성립한다. 범용 모델이라 은행 전문용어(디에스알↔DSR)에 약하고, 그게 어휘갭의 원인.
 
 **권한(audience)은 두 단계로 나뉜다 — 함수 안에서 새로 체크하는 게 아니다.**
 
@@ -117,8 +125,8 @@
 
 | 용어 | 뜻 | 코드 |
 |------|-----|------|
-| 청킹 (Chunking) | 긴 약관을 검색 가능한 조각으로 쪼개기 | 사전 준비 |
-| 임베딩 (embedding) | 문장을 vector(768)로. 의미 비슷하면 벡터도 가까움 | `_embed_query` (ko-sroberta) |
+| 청킹 (Chunking) | 긴 약관을 조각으로 쪼개기. **규칙 기반**(조항/Q&A/키워드), 모델 아님 | `_parse_terms`·`_parse_faq`·`build_chunks.py` |
+| 임베딩 (embedding) | 문장을 vector(768)로. 의미 비슷하면 벡터도 가까움. **인덱싱·쿼리 동일 모델** | `jhgan/ko-sroberta-multitask` (범용 한국어) |
 | 정규화 (normalize) | 벡터 길이 1로. 거리 범위가 일정해져 임계값이 의미 가짐 | `normalize_embeddings=True` |
 | pgvector / 코사인 `<=>` | DB가 벡터끼리 가까운 정도 계산 | retrieve SQL |
 | Retriever | 질문 벡터와 가까운 약관 top-k(5) 가져오기 | retrieve span |
