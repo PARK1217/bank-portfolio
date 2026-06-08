@@ -154,13 +154,18 @@ arrow(ax, 14, 77.5, 14, 73.5)
 box(ax, 18, 69, 34, 6, "① 쿼리 정규화 (+ 확장)\n\"디에스알\" → \"DSR\"", C_BLUE, E_BLUE, 9.5)
 arrow(ax, 35, 69, 47, 69, "② 임베딩", fs=9)
 box(ax, 64, 69, 30, 6, "벡터 vector(768)\n정규화(normalize)", C_BLUE, E_BLUE, 9.5)
-arrow(ax, 64, 66, 50, 60, rad=0.1)
+arrow(ax, 64, 66, 56, 60, rad=0.1)
 
-box(ax, 50, 55, 56, 8, "③ RETRIEVER (검색)\npgvector 코사인거리 <=>  ·  top-k = 5\n+ RBAC audience 필터", C_PURP, E_PURP, 10)
+# 권한 체크 (audience) — 검색 범위를 권한별로 분리
+box(ax, 12, 55, 20, 10, "권한 체크 (audience)\nUSER : USER·BOTH\nADMIN : +ADMIN(SOP)", C_AMBER, E_AMBER, 8.5, True)
+arrow(ax, 22, 55, 25, 55, ec=E_AMBER, lx=23.5, ly=57)
+
+box(ax, 52, 55, 50, 8, "③ RETRIEVER (검색)\npgvector 코사인거리 <=>  ·  top-k = 5\nWHERE AUDIENCE_CD = 권한 범위", C_PURP, E_PURP, 9.5)
+ax.text(13, 47, "ADMIN 전용 자료(SOP)는\nUSER 검색결과에 안 섞임", ha="center", fontsize=7.5, color="#92400e", style="italic", linespacing=1.3)
 
 # 기각 곁가지 (점선)
-box(ax, 92, 55, 14, 7, "하이브리드\n· 리랭커\n(실험→기각)", "#f8fafc", E_RED, 8, ls="--", tc="#b91c1c")
-arrow(ax, 78, 55, 85, 55, ec=E_RED, rad=0)
+box(ax, 92, 55, 13, 7, "하이브리드\n· 리랭커\n(실험→기각)", "#f8fafc", E_RED, 8, ls="--", tc="#b91c1c")
+arrow(ax, 77, 55, 85, 55, ec=E_RED, rad=0)
 
 arrow(ax, 50, 51, 50, 47)
 box(ax, 50, 43.5, 40, 5.5, "④ distance(거리) = 신뢰도 ?", C_AMBER, E_AMBER, 11, True)
