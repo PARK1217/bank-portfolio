@@ -88,13 +88,13 @@ async def lifespan(app: FastAPI):
         handle_verify_reply,
     )
     from .service.chatbot import handle_llm_call_trace
-    from .service.external_settlement import (
-        handle_external_bank_settlement,
-        handle_external_bank_settlement_reply,
-    )
+    from .service.external_settlement import handle_external_bank_settlement
     from .service.fds_pipeline import handle_fds_evaluation
     from .service.rag_eval_log import handle_rag_evaluation
-    from .service.transfer import handle_settlement_requested
+    from .service.transfer import (
+        handle_settlement_completed,
+        handle_settlement_requested,
+    )
 
     await kafka_svc.start_producer()
     await kafka_svc.start_consumer(
@@ -122,16 +122,16 @@ async def lifespan(app: FastAPI):
         handle_verify_reply,
         group_id="verify-reply-consumer",
     )
-    # 타행 정산 — 외부 은행 시뮬 consumer(req: SETTLE/QUERY) + 호출자 측 reply consumer.
+    # 타행 정산 — 외부 은행 시뮬 consumer(req: SETTLE/QUERY) + 완료 이벤트 종결 consumer.
     await kafka_svc.start_consumer(
         kafka_svc.TOPIC_SETTLEMENT_BANK_REQ,
         handle_external_bank_settlement,
         group_id="external-bank-settlement-sim",
     )
     await kafka_svc.start_consumer(
-        kafka_svc.TOPIC_SETTLEMENT_BANK_REPLY,
-        handle_external_bank_settlement_reply,
-        group_id="settlement-reply-consumer",
+        kafka_svc.TOPIC_SETTLEMENT_COMPLETED,
+        handle_settlement_completed,
+        group_id="settlement-completed-consumer",
     )
     # FDS 분류기 — 거래 후 비동기 평가 (룰+ML+LLM).
     await kafka_svc.start_consumer(

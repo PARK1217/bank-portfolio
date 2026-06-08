@@ -140,38 +140,39 @@ fig.savefig(os.path.join(OUT, "tx-precheck.png"), dpi=150, bbox_inches="tight", 
 plt.close(fig)
 
 # ============================================================
-# 1c) Tx — 타행 정산 회신 + 미결(in-doubt) 대사
+# 1c) Tx — 타행 정산 (이벤트 기반) + 미결 대사
 # ============================================================
-fig, ax = new_ax(12, 11, "Tx — 타행 정산 회신 + 미결(in-doubt) 대사")
+fig, ax = new_ax(12, 11.5, "Tx — 타행 정산 (이벤트 기반) + 미결 대사")
 
-box(ax, 50, 93, 52, 4.5, "정산 핸들러  handle_settlement_requested", C_BLUE, E_BLUE, 9.5, True)
-arrow(ax, 50, 90.7, 50, 87.5, "request_settlement  (request-reply)", fs=8)
-box(ax, 50, 84, 50, 5, "외부은행(타행)에 '정산해줘' → 회신 대기 (timeout)", C_PURP, E_PURP, 9.5)
+# 정상 흐름 (왼쪽 세로)
+box(ax, 30, 92, 42, 5, "정산 핸들러\nhandle_settlement_requested", C_BLUE, E_BLUE, 9)
+arrow(ax, 30, 89, 30, 84.5, "publish (논블로킹·안 기다림)", fs=7.5, lx=30, ly=86.7)
+box(ax, 30, 80, 44, 6, "외부은행(타행) 시뮬\n처리 후 settlement.completed 발행", C_PURP, E_PURP, 8.5)
+ax.text(30, 75.3, "결과 = 외부은행 원장의 진실", ha="center", fontsize=7, color="#7c3aed", style="italic")
+arrow(ax, 30, 76.8, 30, 70, "완료 이벤트", fs=8)
+box(ax, 30, 64.5, 46, 6, "완료 컨슈머\nhandle_settlement_completed\n(정산 종결은 여기 한 곳)", C_PURP, E_PURP, 8.5, True)
+arrow(ax, 20, 61, 14, 52, "SETTLED", ec=E_GREEN, rad=-0.1, fs=8)
+box(ax, 13, 47, 22, 5, "SETTLED", C_GREEN, E_GREEN, 9.5, True)
+arrow(ax, 40, 61, 47, 52, "REVERSED", ec=E_RED, rad=0.1, fs=8)
+box(ax, 49, 46.5, 24, 6, "REVERSED\n(보상=출금복원)", C_RED, E_RED, 9, True)
 
-# 3갈래 회신
-arrow(ax, 37, 81, 18, 73, "성공 회신", ec=E_GREEN, rad=-0.1)
-box(ax, 15, 68, 22, 5, "SETTLED", C_GREEN, E_GREEN, 9.5, True)
-arrow(ax, 50, 81.5, 50, 73, "거절 회신", ec=E_RED, fs=8.5)
-box(ax, 50, 68, 26, 6, "REVERSED\n(보상 = 출금 복원)", C_RED, E_RED, 9, True)
-arrow(ax, 63, 81, 84, 73, "무응답\n(ACK 유실)", ec=E_AMBER, rad=0.1, fs=8)
-box(ax, 85, 67, 28, 7.5, "IN_DOUBT (미결)\n출금 복원 안 함!\n(이중지급 방지)", C_AMBER, E_AMBER, 9, True)
+# 대사 backstop (오른쪽)
+box(ax, 84, 80, 30, 8, "완료 이벤트 / 요청 유실\n→ 이체 PENDING 유지\n(출금 복원 안 함)", C_AMBER, E_AMBER, 8.5, True)
+arrow(ax, 84, 76, 84, 70, ec=E_AMBER)
+box(ax, 84, 64.5, 32, 6, "대사 워커 (5초)\nIN_DOUBT 표시 + QUERY 재조회", C_AMBER, E_AMBER, 8.5, True)
+arrow(ax, 68, 64, 52, 78, "외부은행이 알면\ncompleted 재발행", ec=E_AMBER, rad=0.35, fs=7)
+arrow(ax, 84, 61, 84, 55, "30s 넘게 미확정", fs=7.5)
+box(ax, 84, 49.5, 32, 6, "MANUAL_REVIEW\n+ 운영자 알림 (수동)", C_GRAY, E_GRAY, 8.5, True)
 
-# 대사 루프
-arrow(ax, 85, 63, 60, 53, "미결 건", ec=E_AMBER, rad=0.15)
-box(ax, 50, 48, 58, 7, "정산 대사 워커  settlement_recon_worker (5초마다)\nquery_settlement — 외부은행에 진실 재조회", C_PURP, E_PURP, 9.5)
-
-arrow(ax, 30, 44.5, 16, 35, "PROCESSED", ec=E_GREEN, rad=-0.1, fs=8)
-box(ax, 14, 30, 24, 5, "SETTLED", C_GREEN, E_GREEN, 9.5, True)
-arrow(ax, 50, 44.5, 50, 35, "REJECTED", ec=E_RED, fs=8)
-box(ax, 50, 30, 24, 6, "REVERSED\n(보상)", C_RED, E_RED, 9, True)
-arrow(ax, 70, 44.5, 86, 35, "UNKNOWN\n& 20s 초과", ec=E_GRAY, rad=0.1, fs=7.5)
-box(ax, 87, 29.5, 24, 7, "MANUAL_REVIEW\n+ 운영자 알림\n(수동 처리)", C_GRAY, E_GRAY, 8.5, True)
-
-ax.text(50, 16, "무응답을 '실패'로 단정해 환불하면 — 상대는 이미 받았는데 우리도 복원 = 이중지급.",
+ax.text(50, 34, "무응답을 '실패'로 단정해 환불하면 — 상대는 이미 받았는데 우리도 복원 = 이중지급.",
         ha="center", fontsize=9, color="#b91c1c", fontweight="bold")
-ax.text(50, 12, "그래서 무응답은 미결(IN_DOUBT)로 두고, 진실을 재조회(reconciliation)로 확정한다.",
+ax.text(50, 29.5, "그래서 무응답은 미결로 두고, 진실을 추측 없이 재조회(reconciliation)로 확정한다.",
         ha="center", fontsize=9, color="#475569")
-ax.text(50, 7.5, "정산 성공/거절은 외부은행 원장의 실제 결과 — ACK가 유실돼도 원장에 남아 대사로 회수된다.",
+ax.text(50, 23,
+        "카프카 = '응답 올 때까지 재호출'(동기 RPC)이 아니라  →  at-least-once 재전달 + 완료 이벤트 + 대사로 분담",
+        ha="center", fontsize=8.5, color="#0f172a",
+        bbox=dict(boxstyle="round,pad=0.4", fc="#fef9c3", ec=E_AMBER))
+ax.text(50, 17.5, "외부은행은 완료 이벤트가 유실돼도 원장에 진실을 남겨 대사로 회수된다.",
         ha="center", fontsize=8, color="#64748b", style="italic")
 
 fig.tight_layout()

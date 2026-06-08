@@ -623,57 +623,100 @@ async def _process_inter_bank(
 
 
 async def handle_settlement_requested(event: dict) -> None:
-    """Kafka `transfer.settlement.requested` 컨슈머 핸들러.
+    """Kafka `transfer.settlement.requested` 컨슈머 — 외부은행에 정산 요청을 **던지고 끝**.
 
-    타행에 정산을 요청하고 **회신(ACK)을 기다린다**(request-reply, §2.4).
-    - 성공 회신 → SETTLED
-    - 거절 회신 → REVERSED (보상 트랜잭션)
-    - 무응답(timeout) → IN_DOUBT (미결). 실패로 단정해 환불하면 이중지급 위험이라
-      절대 reverse 하지 않고, settlement_recon_worker 가 외부은행에 재조회해 확정한다.
-    같은 함수가 Kafka 미가동 시 in-process fallback 으로도 호출된다 (graceful).
+    이벤트 기반(event-driven): 응답을 블로킹으로 기다리지 않는다. 외부은행이 처리 후
+    `transfer.settlement.completed` 를 발행하면 handle_settlement_completed 가 종결한다.
+    - 결과 회수 = 완료 이벤트 (논블로킹)
+    - 미처리 재시도 = 카프카 at-least-once 재전달
+    - 완료 이벤트/요청 유실 = settlement_recon_worker 의 대사
+    Kafka 미가동 시에는 완료 이벤트를 쓸 수 없으므로 in-process 로 직접 종결한다 (graceful).
     """
     transfer_id = int(event["transfer_id"])
-    from_account_no = event["from_account_no"]
-    amount_krw = int(event["amount_krw"])
     settlement_type = event["settlement_type"]
-    customer_no = int(event["customer_no"])
 
-    # 멱등 가드 — 수동 commit(at-least-once) 재전달 대비. 이미 종결(SETTLED/REVERSED)이면 skip.
-    # IN_DOUBT 는 종결이 아니므로 통과 → 외부은행 원장은 transfer_id 멱등이라 재요청해도 안전.
+    # 멱등 가드 — at-least-once 재전달 대비. 이미 종결이면 skip. (외부은행 원장도 transfer_id 멱등)
     if await _settlement_is_terminal(transfer_id):
         log.info("settlement_already_terminal_skip", transfer_id=transfer_id)
         return
 
-    from .external_settlement import request_settlement
+    from . import external_settlement as ext
 
-    try:
-        outcome = await request_settlement(transfer_id, settlement_type)
-        if outcome == "SUCCESS":
-            await _mark_settled(transfer_id)
-            log.info("inter_bank_settled", transfer_id=transfer_id)
-            await _notify_settlement(
-                customer_no, transfer_id, "이체 완료",
-                f"{amount_krw:,}원 이체가 정산 완료되었습니다.",
-            )
-        elif outcome == "FAIL":
-            await _reverse_transfer(transfer_id, from_account_no, amount_krw)
-            log.warning("inter_bank_reversed", transfer_id=transfer_id)
-            await _notify_settlement(
-                customer_no, transfer_id, "이체 실패 — 자금 반환",
-                f"{amount_krw:,}원 이체가 외부 결제망 거절로 실패했습니다. 출금액은 자동 복원되었습니다.",
-            )
-        else:
-            # 무응답 — 미결(IN_DOUBT). 환불 금지. 대사 워커가 회수.
-            await _mark_in_doubt(transfer_id)
-            log.warning("inter_bank_in_doubt_no_ack", transfer_id=transfer_id)
-    except Exception:
-        log.exception("settle_handler_error", transfer_id=transfer_id)
+    sent = await ext.publish_settlement_request(transfer_id, settlement_type)
+    if sent:
+        # 완료 이벤트가 SETTLED/REVERSED 로 종결. 지금은 PENDING 유지 (논블로킹).
+        log.info("settlement_request_published", transfer_id=transfer_id)
+        return
+    # Kafka 다운 — in-process 로 처리해 직접 종결. 무응답이면 PENDING 유지(대사가 회수).
+    outcome = await ext.inprocess_settle(transfer_id, settlement_type)
+    if outcome:
+        await _finalize_settlement(transfer_id, outcome)
+    else:
+        log.warning("settlement_inprocess_in_doubt", transfer_id=transfer_id)
 
 
-async def _notify_settlement(customer_no: int, transfer_id: int, title: str, body: str) -> None:
+async def handle_settlement_completed(event: dict) -> None:
+    """Kafka `transfer.settlement.completed` 컨슈머 — 외부은행 완료 이벤트로 정산 종결.
+
+    초기 정산 요청이든 대사 QUERY 든 같은 완료 이벤트로 합류해 여기서 한 곳에서 종결한다.
+    """
+    transfer_id = event.get("transfer_id")
+    outcome = event.get("outcome")
+    if transfer_id is None or outcome not in ("SETTLED", "REVERSED"):
+        log.warning("settlement_completed_ignored", event=event)
+        return
+    await _finalize_settlement(int(transfer_id), outcome)
+
+
+async def _finalize_settlement(transfer_id: int, outcome: str) -> None:
+    """완료(SETTLED/REVERSED) 확정 — 완료 이벤트 컨슈머와 in-process fallback 의 공용 종결 경로.
+
+    멱등: 이미 종결됐으면 아무것도 안 함. 종결이 아니면 DB 에서 계좌·금액·고객을 보강해 처리.
+    """
+    if await _settlement_is_terminal(transfer_id):
+        return
+    ctx = await _fetch_settlement_ctx(transfer_id)
+    if ctx is None:
+        log.warning("settlement_ctx_missing", transfer_id=transfer_id)
+        return
+    amount = int(ctx["TRANSFER_AMOUNT"] or 0)
+    from_account_no = ctx["WITHDRAW_ACCOUNT_NO"]
+    customer_no = ctx["CUSTOMER_NO"]
+    if outcome == "SETTLED":
+        await _mark_settled(transfer_id)
+        log.info("inter_bank_settled", transfer_id=transfer_id)
+        await _notify_settlement(
+            customer_no, transfer_id, "이체 완료",
+            f"{amount:,}원 이체가 정산 완료되었습니다.",
+        )
+    else:  # REVERSED
+        await _reverse_transfer(transfer_id, from_account_no, amount)
+        log.warning("inter_bank_reversed", transfer_id=transfer_id)
+        await _notify_settlement(
+            customer_no, transfer_id, "이체 실패 — 자금 반환",
+            f"{amount:,}원 이체가 외부 결제망 거절로 실패했습니다. 출금액은 자동 복원되었습니다.",
+        )
+
+
+async def _fetch_settlement_ctx(transfer_id: int) -> dict | None:
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            'SELECT t."WITHDRAW_ACCOUNT_NO", t."TRANSFER_AMOUNT", a."CUSTOMER_NO" '
+            'FROM public."TRANSFER" t '
+            'LEFT JOIN public."ACCOUNT" a ON a."ACCOUNT_NO" = t."WITHDRAW_ACCOUNT_NO" '
+            'WHERE t."TRANSFER_ID" = $1',
+            transfer_id,
+        )
+    return dict(row) if row is not None else None
+
+
+async def _notify_settlement(customer_no: int | None, transfer_id: int, title: str, body: str) -> None:
+    if customer_no is None:
+        return
     try:
         await _insert_notification(
-            customer_no, type_cd="TRANSFER", title=title, body=body,
+            int(customer_no), type_cd="TRANSFER", title=title, body=body,
             link_url="/dashboard", reference_id=transfer_id, reference_type="TRANSFER",
         )
     except Exception:
