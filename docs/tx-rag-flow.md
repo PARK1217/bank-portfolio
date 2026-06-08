@@ -100,6 +100,44 @@
 - 순서 보장은 파티션 **안에서만**. 파티션이 다르면 전체 순서는 보장 안 됨.
 - 컨슈머가 파티션보다 많으면 남는 컨슈머는 논다 (파티션이 병렬도의 천장).
 
+### 1-3. 타행 정산 회신 + 미결(in-doubt) 대사
+
+![Tx 정산 회신·대사](img/tx-settlement-recon.png)
+
+핵심 파일: `backend/app/service/external_settlement.py`, `backend/app/service/settlement_recon_worker.py`
+
+타행 정산은 **회신(ACK)을 받아 종결**한다. 출금은 이미 차감됐으니, 회신 결과가 셋으로 갈린다.
+
+- **성공 회신** → `SETTLED`
+- **거절 회신** → `REVERSED` (보상 트랜잭션 = 출금 복원)
+- **무응답(timeout)** → `IN_DOUBT` (미결). **출금을 복원하지 않는다.**
+
+무응답이 가장 위험하다. 상대가 **이미 입금받았는데 회신만 유실**됐을 수 있어서, 무응답을
+"실패"로 단정해 환불하면 **이중지급**(상대도 받고 우리도 복원)이 된다. 그래서 무응답은 미결로
+두고, 진실을 추측하지 않고 **재조회(reconciliation)로 확인**한다.
+
+**정산 대사 워커**(`settlement_recon_worker`, 5초마다)가 `IN_DOUBT` 건을 스캔해 외부은행에
+`query_settlement`로 재조회한다:
+- `PROCESSED` → `SETTLED` (상대가 실제로 받았음 — 환불 안 함)
+- `REJECTED` → `REVERSED` (보상)
+- `UNKNOWN` 이 `_MAX_INDOUBT_SEC`(20s) 넘게 지속 → `MANUAL_REVIEW` + 운영자 알림(수동 처리)
+
+> 외부은행은 ACK가 유실돼도 **자기 원장에 진짜 결과를 남긴다**(`_LEDGER`). 그래서 대사가
+> 진실을 회수할 수 있다. 검증 결과: 무응답→IN_DOUBT 시 출금 미복원, 대사 PROCESSED→SETTLED 시
+> 추가 입금 없음(이중지급 0), REJECTED→REVERSED 시 출금 1회만 복원(2차 대사에도 중복 복원 없음).
+
+이건 단일 ACID 트랜잭션(2PC)이 아니라 **Saga + 보상 + 대사** 구조다. 두 은행을 한 트랜잭션으로
+묶을 수 없으니, 출금/정산을 별도 로컬 트랜잭션으로 쪼개고 실패는 보상으로, 미결은 대사로 메운다.
+
+| 용어 | 뜻 | 코드 |
+|------|-----|------|
+| 정산 request-reply | 타행에 정산 요청 후 회신 대기 (성공/거절/무응답) | `request_settlement` |
+| IN_DOUBT (미결) | 무응답 — 실패 아님. 출금 복원 안 함 (이중지급 방지) | `_mark_in_doubt` |
+| reconciliation (대사) | 미결 건을 외부은행에 재조회해 SETTLED/REVERSED 확정 | `settlement_recon_worker` |
+| query_settlement | 외부은행 원장의 실제 결과 조회 (PROCESSED/REJECTED/UNKNOWN) | `external_settlement` |
+| MANUAL_REVIEW | 대사로도 오래 미확정 → 운영자 수동 처리 + 알림 | `_mark_manual_review` |
+| 외부은행 원장 `_LEDGER` | ACK 유실돼도 진짜 결과를 보관 → 대사로 회수 가능 | `external_settlement._LEDGER` |
+
 ---
 
 ## 2. RAG — 챗봇 검색·생성

@@ -43,6 +43,10 @@ TOPIC_ACCOUNT_VERIFY_REQ = "transfer.account.verify.requested"
 TOPIC_ACCOUNT_VERIFY_REPLY = "transfer.account.verify.replies"
 # FDS 분류기 — 거래 발생 시 비동기 평가 (룰 + ML + LLM)
 TOPIC_FDS_TRANSACTION_DETECTED = "fds.transaction.detected"
+# 외부은행 정산 — request-reply (정산 요청 + 대사 상태조회 공용). kind=SETTLE|QUERY 로 분기.
+#   타행에 "정산해줘/상태알려줘" 요청 → 외부은행 시뮬이 결과 회신. 무응답(ACK 유실) 시 IN_DOUBT.
+TOPIC_SETTLEMENT_BANK_REQ = "transfer.settlement.bank.requested"
+TOPIC_SETTLEMENT_BANK_REPLY = "transfer.settlement.bank.replies"
 
 _BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 _GROUP_PREFIX = os.getenv("KAFKA_GROUP_PREFIX", "bank-portfolio")

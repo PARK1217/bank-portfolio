@@ -88,6 +88,10 @@ async def lifespan(app: FastAPI):
         handle_verify_reply,
     )
     from .service.chatbot import handle_llm_call_trace
+    from .service.external_settlement import (
+        handle_external_bank_settlement,
+        handle_external_bank_settlement_reply,
+    )
     from .service.fds_pipeline import handle_fds_evaluation
     from .service.rag_eval_log import handle_rag_evaluation
     from .service.transfer import handle_settlement_requested
@@ -118,6 +122,17 @@ async def lifespan(app: FastAPI):
         handle_verify_reply,
         group_id="verify-reply-consumer",
     )
+    # 타행 정산 — 외부 은행 시뮬 consumer(req: SETTLE/QUERY) + 호출자 측 reply consumer.
+    await kafka_svc.start_consumer(
+        kafka_svc.TOPIC_SETTLEMENT_BANK_REQ,
+        handle_external_bank_settlement,
+        group_id="external-bank-settlement-sim",
+    )
+    await kafka_svc.start_consumer(
+        kafka_svc.TOPIC_SETTLEMENT_BANK_REPLY,
+        handle_external_bank_settlement_reply,
+        group_id="settlement-reply-consumer",
+    )
     # FDS 분류기 — 거래 후 비동기 평가 (룰+ML+LLM).
     await kafka_svc.start_consumer(
         kafka_svc.TOPIC_FDS_TRANSACTION_DETECTED,
@@ -127,9 +142,11 @@ async def lifespan(app: FastAPI):
     # 자동이체 실행 워커 — AUTO_TRANSFER ACTIVE 스캔 + AUTO_TRANSFER_EXEC 적재.
     import asyncio as _asyncio
 
-    from .service import admin_health, auto_transfer_worker
+    from .service import admin_health, auto_transfer_worker, settlement_recon_worker
 
     auto_transfer_task = _asyncio.create_task(auto_transfer_worker.run())
+    # 정산 대사 워커 — IN_DOUBT(무응답) 이체를 외부은행 재조회로 SETTLED/REVERSED 확정.
+    settlement_recon_task = _asyncio.create_task(settlement_recon_worker.run())
     # 외부 통신망 헬스 스냅 워커 — EXTERNAL_API_HEALTH 5분 적재 (Phase 6 §9.2.3).
     external_health_task = _asyncio.create_task(admin_health.worker_loop())
     # FDS IsolationForest 모델 부팅 학습 — 시드+검증 누적 거래로 fit + pkl 저장.
@@ -143,8 +160,9 @@ async def lifespan(app: FastAPI):
     yield
 
     auto_transfer_task.cancel()
+    settlement_recon_task.cancel()
     external_health_task.cancel()
-    for _t in (auto_transfer_task, external_health_task):
+    for _t in (auto_transfer_task, settlement_recon_task, external_health_task):
         try:
             await _t
         except _asyncio.CancelledError:

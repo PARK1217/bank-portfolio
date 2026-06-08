@@ -14,7 +14,6 @@ v53 settlement_* 컬럼은 미적용 — 응답의 settlement_type/status는 코
 from __future__ import annotations
 
 import asyncio
-import random
 from dataclasses import dataclass
 from datetime import datetime
 
@@ -43,11 +42,7 @@ OWN_BANK_CODE = "098"
 # 가이드 §0 — 10억 이상은 BOK-Wire+ (RTGS) 채널.
 LARGE_AMOUNT_THRESHOLD = 1_000_000_000
 
-# 외부 결제망 시뮬레이션 파라미터 (가이드 §2.4).
-KFTC_DELAY_MS = (100, 500)
-KFTC_SUCCESS_RATE = 0.99
-BOK_DELAY_MS = (1_000, 3_000)
-BOK_SUCCESS_RATE = 0.95
+# 외부 결제망 정산 시뮬은 service/external_settlement.py 가 담당 (request-reply + 원장).
 
 
 def _is_bok_wire_open_now(now: datetime | None = None) -> bool:
@@ -630,7 +625,11 @@ async def _process_inter_bank(
 async def handle_settlement_requested(event: dict) -> None:
     """Kafka `transfer.settlement.requested` 컨슈머 핸들러.
 
-    외부 결제망(KFTC/BOK) 정산 시뮬레이션 — sleep + 성공률 + 후속 알림.
+    타행에 정산을 요청하고 **회신(ACK)을 기다린다**(request-reply, §2.4).
+    - 성공 회신 → SETTLED
+    - 거절 회신 → REVERSED (보상 트랜잭션)
+    - 무응답(timeout) → IN_DOUBT (미결). 실패로 단정해 환불하면 이중지급 위험이라
+      절대 reverse 하지 않고, settlement_recon_worker 가 외부은행에 재조회해 확정한다.
     같은 함수가 Kafka 미가동 시 in-process fallback 으로도 호출된다 (graceful).
     """
     transfer_id = int(event["transfer_id"])
@@ -639,56 +638,63 @@ async def handle_settlement_requested(event: dict) -> None:
     settlement_type = event["settlement_type"]
     customer_no = int(event["customer_no"])
 
-    # 멱등 가드 — 수동 commit(at-least-once) 전환으로 재전달이 가능해졌다.
-    # 이 핸들러는 성공/실패를 내부 random 으로 매번 새로 굴리므로, 가드 없이 재전달되면
-    # 이미 SETTLED 된 이체가 두 번째엔 REVERSE 처리되어 자금이 복원되는 버그가 생긴다.
-    # 이미 종결(SETTLED/REVERSED)된 이체면 그대로 skip (docs/kafka-lab.md 실험 2).
+    # 멱등 가드 — 수동 commit(at-least-once) 재전달 대비. 이미 종결(SETTLED/REVERSED)이면 skip.
+    # IN_DOUBT 는 종결이 아니므로 통과 → 외부은행 원장은 transfer_id 멱등이라 재요청해도 안전.
     if await _settlement_is_terminal(transfer_id):
         log.info("settlement_already_terminal_skip", transfer_id=transfer_id)
         return
 
-    delay_range = KFTC_DELAY_MS if settlement_type == "KFTC_SMALL" else BOK_DELAY_MS
-    success_rate = (
-        KFTC_SUCCESS_RATE if settlement_type == "KFTC_SMALL" else BOK_SUCCESS_RATE
-    )
-    delay = random.uniform(*delay_range) / 1000
-    await asyncio.sleep(delay)
-    success = random.random() < success_rate
+    from .external_settlement import request_settlement
 
     try:
-        if success:
+        outcome = await request_settlement(transfer_id, settlement_type)
+        if outcome == "SUCCESS":
             await _mark_settled(transfer_id)
-            log.info("inter_bank_settled", transfer_id=transfer_id, delay_ms=int(delay * 1000))
-            try:
-                await _insert_notification(
-                    customer_no,
-                    type_cd="TRANSFER",
-                    title="이체 완료",
-                    body=f"{amount_krw:,}원 이체가 정산 완료되었습니다.",
-                    link_url="/dashboard",
-                    reference_id=transfer_id,
-                    reference_type="TRANSFER",
-                )
-            except Exception:
-                log.exception("settle_notification_failed", transfer_id=transfer_id)
-        else:
+            log.info("inter_bank_settled", transfer_id=transfer_id)
+            await _notify_settlement(
+                customer_no, transfer_id, "이체 완료",
+                f"{amount_krw:,}원 이체가 정산 완료되었습니다.",
+            )
+        elif outcome == "FAIL":
             await _reverse_transfer(transfer_id, from_account_no, amount_krw)
             log.warning("inter_bank_reversed", transfer_id=transfer_id)
-            try:
-                await _insert_notification(
-                    customer_no,
-                    type_cd="TRANSFER",
-                    title="이체 실패 — 자금 반환",
-                    body=f"{amount_krw:,}원 이체가 외부 결제망 거절로 실패했습니다. "
-                         "출금액은 자동 복원되었습니다.",
-                    link_url="/dashboard",
-                    reference_id=transfer_id,
-                    reference_type="TRANSFER",
-                )
-            except Exception:
-                log.exception("reverse_notification_failed", transfer_id=transfer_id)
+            await _notify_settlement(
+                customer_no, transfer_id, "이체 실패 — 자금 반환",
+                f"{amount_krw:,}원 이체가 외부 결제망 거절로 실패했습니다. 출금액은 자동 복원되었습니다.",
+            )
+        else:
+            # 무응답 — 미결(IN_DOUBT). 환불 금지. 대사 워커가 회수.
+            await _mark_in_doubt(transfer_id)
+            log.warning("inter_bank_in_doubt_no_ack", transfer_id=transfer_id)
     except Exception:
-        log.exception("settle_simulation_error", transfer_id=transfer_id)
+        log.exception("settle_handler_error", transfer_id=transfer_id)
+
+
+async def _notify_settlement(customer_no: int, transfer_id: int, title: str, body: str) -> None:
+    try:
+        await _insert_notification(
+            customer_no, type_cd="TRANSFER", title=title, body=body,
+            link_url="/dashboard", reference_id=transfer_id, reference_type="TRANSFER",
+        )
+    except Exception:
+        log.exception("settle_notification_failed", transfer_id=transfer_id)
+
+
+async def _mark_in_doubt(transfer_id: int) -> None:
+    """무응답 정산을 미결(IN_DOUBT) 로 표시. 출금은 복원하지 않는다 (이중지급 방지).
+
+    TRANSFER_STATUS_CD 는 PENDING 그대로 두고 SETTLEMENT_STATUS 만 IN_DOUBT 로.
+    이미 종결된 건은 건드리지 않음 (대사·재전달 경합 가드).
+    """
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            'UPDATE public."TRANSFER" '
+            'SET "SETTLEMENT_STATUS" = \'IN_DOUBT\' '
+            'WHERE "TRANSFER_ID" = $1 AND "TRANSFER_STATUS_CD" = \'PENDING\' '
+            '  AND "SETTLEMENT_STATUS" NOT IN (\'SETTLED\', \'REVERSED\')',
+            transfer_id,
+        )
 
 
 async def _settlement_is_terminal(transfer_id: int) -> bool:
