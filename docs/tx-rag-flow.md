@@ -79,20 +79,25 @@
 핵심 파일: `backend/app/service/chatbot.py`
 
 사전 준비(오프라인)로 약관/FAQ를 청킹→임베딩해 `AI_FAQ`(pgvector)에 넣어둔다.
-질문이 오면 정규화→임베딩→코사인 top-k 검색(Retriever)→거리 임계값으로 tier 분기.
-가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성, 멀면(>0.70) 거절한다.
+질문이 오면 정규화→임베딩→**권한 체크(audience)로 검색 범위 결정**→코사인 top-k 검색(Retriever)
+→거리 임계값으로 tier 분기. 가까우면 본문 그대로, 어중간하면 LLM이 검색된 약관을 근거로 합성,
+멀면(>0.70) 거절한다.
+
+권한 체크는 별도 단계다. USER는 `USER·BOTH` 자료만, ADMIN은 `+ADMIN(SOP)` 까지 검색 범위에
+들어간다. RBAC는 응답을 가리는 게 아니라 검색 SQL의 `AUDIENCE_CD` 필터로 처음부터 막아
+직원 SOP가 고객에게 안 섞이게 한다.
 
 거리(distance)가 신뢰도다. 너무 멀면 LLM에게 억지로 합성시키지 않고 솔직히
-"못 찾음"으로 거절하는 게 환각 방어의 핵심. RBAC는 응답이 아니라 검색 SQL의
-`AUDIENCE_CD` 필터로 막아 직원 SOP가 고객에게 안 새게 한다.
+"못 찾음"으로 거절하는 게 환각 방어의 핵심.
 
 ### 한 줄 요약
 
 > 약관을 청킹→임베딩해 pgvector에 미리 넣어둔다. 질문이 오면 정규화→임베딩→
-> 코사인 top-k 검색(Retriever) → 거리 임계값으로 tier 분기 → 가까우면 본문,
-> 어중간하면 근거를 넣고 LLM 생성(Generation), 멀면 거절 → Faithfulness로 평가.
-> 성능은 골든셋으로 측정하고, 하이브리드·리랭커·LLM재작성은 실험 후 기각,
-> 진짜 병목은 어휘갭(vocabulary mismatch)이라 쿼리 확장으로 간다.
+> **권한 체크(audience)로 검색 범위 결정** → 코사인 top-k 검색(Retriever) →
+> 거리 임계값으로 tier 분기 → 가까우면 본문, 어중간하면 근거를 넣고 LLM 생성(Generation),
+> 멀면 거절 → Faithfulness로 평가. 성능은 골든셋으로 측정하고,
+> 하이브리드·리랭커·LLM재작성은 실험 후 기각, 진짜 병목은 어휘갭(vocabulary mismatch)이라
+> 쿼리 확장으로 간다.
 
 ### 거리 → tier
 
