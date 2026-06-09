@@ -36,7 +36,7 @@ function acctTypeLabel(cd: string | null): string {
 }
 
 
-/** 실물 통장 표지(앞면). */
+/** 실물 통장 표지(앞면) — 세로형 책자. */
 function PassbookCover({
   bankName,
   accountNo,
@@ -50,8 +50,8 @@ function PassbookCover({
   typeLabel: string;
   alias: string | null;
 }) {
-  const W = 600;
-  const H = 380;
+  const W = 380;
+  const H = 560;
   return (
     <svg
       viewBox={`0 0 ${W} ${H}`}
@@ -62,41 +62,44 @@ function PassbookCover({
     >
       <defs>
         <linearGradient id="cover" x1="0" y1="0" x2="1" y2="1">
-          <stop offset="0" stopColor="#13315c" />
-          <stop offset="1" stopColor="#0b1f3f" />
+          <stop offset="0" stopColor="#1c4480" />
+          <stop offset="1" stopColor="#0b2347" />
         </linearGradient>
-        <pattern id="guilloche" width="40" height="40" patternUnits="userSpaceOnUse" patternTransform="rotate(15)">
-          <circle cx="20" cy="20" r="16" fill="none" stroke="#ffffff" strokeOpacity="0.05" strokeWidth="1" />
+        <pattern id="guilloche" width="34" height="34" patternUnits="userSpaceOnUse" patternTransform="rotate(15)">
+          <circle cx="17" cy="17" r="13" fill="none" stroke="#ffffff" strokeOpacity="0.05" strokeWidth="1" />
         </pattern>
       </defs>
 
-      {/* 커버 */}
-      <rect x={0} y={0} width={W} height={H} rx={14} fill="url(#cover)" />
-      <rect x={0} y={0} width={W} height={H} rx={14} fill="url(#guilloche)" />
-      <rect x={14} y={14} width={W - 28} height={H - 28} rx={8} fill="none" stroke="#d4b06a" strokeWidth={1.5} strokeOpacity={0.8} />
+      {/* 책자 표지 */}
+      <rect x={0} y={0} width={W} height={H} rx={12} fill="url(#cover)" />
+      <rect x={0} y={0} width={W} height={H} rx={12} fill="url(#guilloche)" />
+      {/* 좌측 제본(스파인) */}
+      <rect x={0} y={0} width={26} height={H} rx={12} fill="#081a37" />
+      <line x1={26} y1={10} x2={26} y2={H - 10} stroke="#ffffff" strokeOpacity={0.12} strokeWidth={1} />
+      {/* 금박 테두리 */}
+      <rect x={40} y={20} width={W - 60} height={H - 40} rx={6} fill="none" stroke="#d4b06a" strokeWidth={1.5} strokeOpacity={0.85} />
 
-      {/* 은행 로고 + 이름 */}
-      <circle cx={46} cy={50} r={12} fill="#4f8ef7" />
-      <circle cx={46} cy={50} r={5} fill="#fff" />
-      <text x={68} y={57} fontSize={20} fontWeight={800} fill="#fff">{bankName}</text>
-      <text x={W - 30} y={50} fontSize={11} textAnchor="end" fill="#9bb4d8" letterSpacing={2}>DAON BANK</text>
+      {/* 상단 은행 로고 + 이름 */}
+      <circle cx={74} cy={66} r={13} fill="#5b9bf3" />
+      <circle cx={74} cy={66} r={5} fill="#fff" />
+      <text x={96} y={72} fontSize={21} fontWeight={800} fill="#ffffff">{bankName}</text>
+      <text x={74} y={96} fontSize={10} fill="#9bb6dd" letterSpacing={3}>DAON BANK</text>
 
       {/* 큰 제목 */}
-      <text x={W / 2} y={172} fontSize={62} fontWeight={800} fill="#f5e7c4" textAnchor="middle" letterSpacing={24}>통장</text>
-      <text x={W / 2} y={202} fontSize={14} fill="#cdd9ee" textAnchor="middle" letterSpacing={6}>{typeLabel}</text>
+      <text x={W / 2 + 13} y={258} fontSize={70} fontWeight={800} fill="#f3e6c2" textAnchor="middle" letterSpacing={30}>통장</text>
+      <text x={W / 2 + 13} y={296} fontSize={15} fill="#d3e0f3" textAnchor="middle" letterSpacing={8}>{typeLabel}</text>
 
-      {/* 정보 밴드 */}
-      <rect x={40} y={238} width={W - 80} height={106} rx={8} fill="#fbf7ec" />
-      <text x={64} y={272} fontSize={11} fill="#8a7a55">예금주</text>
-      <text x={150} y={272} fontSize={14} fontWeight={600} fill="#1f2937">{holderName}</text>
-      <text x={64} y={302} fontSize={11} fill="#8a7a55">계좌번호</text>
-      <text x={150} y={302} fontSize={15} fontWeight={600} fontFamily="ui-monospace, monospace" fill="#1f2937">{accountNo}</text>
-      <text x={64} y={330} fontSize={11} fill="#8a7a55">상품</text>
-      <text x={150} y={330} fontSize={13} fill="#1f2937">{alias ?? typeLabel}</text>
-
+      {/* 하단 정보 라벨 */}
+      <rect x={52} y={408} width={W - 78} height={120} rx={8} fill="#fbf7ec" />
+      <text x={74} y={440} fontSize={11} fill="#8a7a55">예금주</text>
+      <text x={150} y={440} fontSize={14} fontWeight={600} fill="#1f2937">{holderName}</text>
+      <text x={74} y={470} fontSize={11} fill="#8a7a55">계좌번호</text>
+      <text x={150} y={470} fontSize={14} fontWeight={600} fontFamily="ui-monospace, monospace" fill="#1f2937">{accountNo}</text>
+      <text x={74} y={500} fontSize={11} fill="#8a7a55">상품</text>
+      <text x={150} y={500} fontSize={12.5} fill="#1f2937">{alias ?? typeLabel}</text>
       {/* 날인 칸 */}
-      <rect x={W - 116} y={258} width={64} height={64} rx={4} fill="none" stroke="#c0392b" strokeWidth={1.5} />
-      <text x={W - 84} y={298} fontSize={22} fill="#c0392b" textAnchor="middle">인</text>
+      <rect x={W - 92} y={446} width={50} height={50} rx={4} fill="none" stroke="#c0392b" strokeWidth={1.4} />
+      <text x={W - 67} y={478} fontSize={18} fill="#c0392b" textAnchor="middle">인</text>
     </svg>
   );
 }
@@ -139,8 +142,8 @@ function PassbookContent({ token }: { token: string }) {
       </div>
 
       <Card className="passbook-print">
-        <CardContent className="px-3 pb-3 pt-3">
-          <div className="overflow-hidden rounded-md border">
+        <CardContent className="px-3 pb-4 pt-4">
+          <div className="mx-auto max-w-[320px] overflow-hidden rounded-lg border shadow-md">
             <PassbookCover
               bankName={bankName}
               accountNo={accountNo}
