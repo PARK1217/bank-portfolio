@@ -158,11 +158,12 @@ class PassbookPageResponse(BaseModel):
     rendered_svg: str | None = Field(
         None, description="서버 사이드 렌더 시 SVG 문자열. 클라이언트 렌더 시 None"
     )
-    # 실물 통장 표기용 — 본인 계좌이므로 평문 노출.
+    # 통장 사본 표기용 — 본인 계좌이므로 평문 노출.
     holder_name: str | None = None
     account_no: str | None = None
     account_alias: str | None = None
     account_type_cd: str | None = None
+    open_date: str | None = None  # YYYYMMDD
     bank_name: str = "다온뱅크"
 
 

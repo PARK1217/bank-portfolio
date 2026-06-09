@@ -21,8 +21,8 @@ from ..schema.account import (
 from ..service.account import (
     close_account,
     fetch_account,
-    fetch_account_holder,
     fetch_accounts_for,
+    fetch_passbook_meta,
     fetch_deposit_contract,
     fetch_transactions,
     issue_account_tokens,
@@ -187,25 +187,16 @@ async def passbook(
 ) -> PassbookPageResponse:
     account_no = await resolve_account_token(tokens, account_token, user.customer_no)
     row = await fetch_account(account_no, user.customer_no)  # 본인 검증
-    holder = await fetch_account_holder(account_no, user.customer_no)
-    tx_rows, _ = await fetch_transactions(
-        account_no,
-        user.customer_no,
-        limit=rows_per_page,
-        offset=(page - 1) * rows_per_page,
-    )
-    items = []
-    for tx in tx_rows:
-        tx_token = await issue_tx_token(tokens, tx.tx_id, user.customer_no)
-        items.append(to_tx_item(tx, tx_token))
+    meta = await fetch_passbook_meta(account_no, user.customer_no)
     return PassbookPageResponse(
         account_token=account_token,
         page=page,
-        rows=items,
+        rows=[],
         rendered_svg=None,
-        holder_name=holder,
+        holder_name=meta["holder_name"],
         account_no=row.account_no,
         account_alias=row.account_alias,
         account_type_cd=row.account_type_cd,
+        open_date=meta["open_date"],
         bank_name="다온뱅크",
     )

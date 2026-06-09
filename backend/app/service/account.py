@@ -197,16 +197,19 @@ async def fetch_account(account_no: str, customer_no: int) -> AccountRow:
     return _row_to_account(row)
 
 
-async def fetch_account_holder(account_no: str, customer_no: int) -> str | None:
-    """통장 표기용 예금주명. 본인 계좌만."""
+async def fetch_passbook_meta(account_no: str, customer_no: int) -> dict:
+    """통장 사본 표기용 메타 (예금주명·개설일). 본인 계좌만."""
     pool = get_pool()
     async with pool.acquire() as conn:
-        return await conn.fetchval(
-            'SELECT "ACCOUNT_HOLDER_NAME" FROM public."ACCOUNT" '
+        row = await conn.fetchrow(
+            'SELECT "ACCOUNT_HOLDER_NAME", "OPEN_DATE" FROM public."ACCOUNT" '
             'WHERE "ACCOUNT_NO" = $1 AND "CUSTOMER_NO" = $2 AND "DELETE_YN" = \'N\'',
             account_no,
             customer_no,
         )
+    if row is None:
+        return {"holder_name": None, "open_date": None}
+    return {"holder_name": row["ACCOUNT_HOLDER_NAME"], "open_date": row["OPEN_DATE"]}
 
 
 async def set_account_hidden(account_no: str, customer_no: int, hidden: bool) -> None:
