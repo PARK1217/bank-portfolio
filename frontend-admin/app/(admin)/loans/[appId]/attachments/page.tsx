@@ -12,7 +12,7 @@ import { api, getAdminToken, mapAttachmentsResponse, type AttachmentsResponse, A
 import { decodeId, fmtDateTime, fmtKrw } from "@/lib/utils";
 import { docCategoryLabel } from "@/lib/labels";
 
-const BASE_URL = process.env.NEXT_PUBLIC_ADMIN_API_URL ?? "http://localhost:8001";
+const BASE_URL = process.env.NEXT_PUBLIC_ADMIN_API_URL ?? "";
 
 
 export default function LoanAttachmentsPage() {

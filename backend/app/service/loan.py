@@ -573,7 +573,7 @@ async def fetch_loan_detail(contract_no: str, customer_no: int) -> dict:
         # schedule_count 는 총 회차 수 (= period_months 근사).
         contract = await conn.fetchrow(
             'SELECT lc."LOAN_CONTRACT_NO", lc."CONTRACT_LIMIT", lc."CURRENT_USAGE", '
-            '  lc."CONTRACT_RATE", lc."CONTRACT_DATE", lc."MATURITY_DATE", '
+            '  lc."CONTRACT_RATE", lc."OVERDUE_SPREAD_RATE", lc."CONTRACT_DATE", lc."MATURITY_DATE", '
             '  lc."LOAN_STATUS_CD", lc."OVERDUE_STAGE_CD", '
             '  p."PRODUCT_NAME", '
             '  next_sched."SCHEDULED_DATE" AS next_scheduled_date, '
@@ -605,6 +605,97 @@ async def fetch_loan_detail(contract_no: str, customer_no: int) -> dict:
     return {
         "contract": dict(contract),
         "executions": [dict(r) for r in execs],
+    }
+
+
+def _parse_yyyymmdd(s: str | None) -> date | None:
+    if not s or len(s) < 8:
+        return None
+    try:
+        return datetime.strptime(s[:8], "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def _add_months(d: date, months: int) -> date:
+    import calendar
+
+    m = d.month - 1 + months
+    y = d.year + m // 12
+    mo = m % 12 + 1
+    day = min(d.day, calendar.monthrange(y, mo)[1])
+    return date(y, mo, day)
+
+
+async def compute_loan_accrual(
+    contract_no: str,
+    balance: int,
+    rate: float,
+    overdue_spread: float,
+    contract_date: str | None = None,
+) -> dict:
+    """대출의 '오늘까지' 이자 동적 산출 (세전 단리 추정).
+
+    반환: {overdue_days, accrued_interest_krw, overdue_interest_krw, days_since_payment}
+      · 미수이자: 직전 상환(예정)일 ~ 오늘, 잔액 기준 정상이자
+            = 잔액 × 정상금리 × 경과일/365
+      · 연체이자(지연배상금): 연체(OVERDUE) 회차마다
+            회차합계 × (정상금리+연체가산금리) × (오늘 - 예정일)/365  을 합산
+      · 연체일수: 가장 오래된 연체 회차의 경과일
+    """
+    today = date.today()
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        rows = await conn.fetch(
+            'SELECT "SCHEDULED_DATE", "SCHEDULED_TOTAL", "SCHEDULE_STATUS_CD" '
+            'FROM public."LOAN_REPAY_SCHEDULE" '
+            'WHERE "LOAN_CONTRACT_NO" = $1 AND "DELETE_YN" = \'N\' '
+            'ORDER BY "INSTALLMENT_NO"',
+            contract_no,
+        )
+
+    balance = int(balance or 0)
+    rate = float(rate or 0.0)
+    overdue_spread = float(overdue_spread or 0.0)
+
+    last_due: date | None = None       # 오늘 이전(또는 당일) 가장 늦은 예정일 → 미수이자 기산점
+    overdue_days = 0
+    overdue_interest = 0.0
+    for r in rows:
+        sd = _parse_yyyymmdd(r["SCHEDULED_DATE"])
+        if sd is None:
+            continue
+        if sd <= today and (last_due is None or sd > last_due):
+            last_due = sd
+        status = (r["SCHEDULE_STATUS_CD"] or "").upper()
+        if status == "OVERDUE" and sd < today:
+            od = (today - sd).days
+            if od > 0:
+                overdue_days = max(overdue_days, od)
+                total = int(r["SCHEDULED_TOTAL"] or 0)
+                overdue_interest += total * ((rate + overdue_spread) / 100.0) * (od / 365.0)
+
+    # 스케줄이 없는 대출은 계약일의 매월 응당일을 직전 납입 기준일로 폴백.
+    if last_due is None:
+        cd = _parse_yyyymmdd(contract_date)
+        if cd is not None and cd <= today:
+            months = (today.year - cd.year) * 12 + (today.month - cd.month)
+            anchor = _add_months(cd, months)
+            if anchor > today:
+                anchor = _add_months(cd, months - 1)
+            last_due = anchor
+
+    accrued: int | None = None
+    days_since: int | None = None
+    if last_due is not None and rate > 0 and balance > 0:
+        days_since = max((today - last_due).days, 0)
+        accrued = int(balance * (rate / 100.0) * (days_since / 365.0))
+
+    return {
+        "overdue_days": overdue_days,
+        "accrued_interest_krw": accrued,
+        "overdue_interest_krw": int(overdue_interest) if overdue_interest > 0 else None,
+        "days_since_payment": days_since,
     }
 
 

@@ -19,6 +19,7 @@ from ..service.account import (
     close_account,
     fetch_account,
     fetch_accounts_for,
+    fetch_deposit_contract,
     fetch_transactions,
     issue_account_tokens,
     issue_tx_token,
@@ -76,9 +77,13 @@ async def get_account_detail(
         tx_token = await issue_tx_token(tokens, tx.tx_id, user.customer_no)
         recent_items.append(to_tx_item(tx, tx_token))
 
+    deposit_contract = await fetch_deposit_contract(
+        account_no, row.balance, row.account_type_cd
+    )
+
     return AccountDetailResponse(
         account=summary,
-        deposit_contract=None,  # 상품 도메인 구현 후 채움
+        deposit_contract=deposit_contract,
         daily_limit_krw=row.daily_transfer_limit,
         once_limit_krw=row.daily_withdraw_limit,  # 명세 시트 확정 후 보정
         recent_transactions=recent_items,

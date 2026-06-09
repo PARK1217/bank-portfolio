@@ -11,7 +11,8 @@
  *   FastAPI validation `{ detail: [...] }` 둘 다 ApiError 로 정규화.
  */
 
-const BASE_URL = process.env.NEXT_PUBLIC_ADMIN_API_URL ?? "http://localhost:8001";
+// 기본값 "" = same-origin → next.config rewrites 가 백엔드(8001)로 프록시 (터널 외부 공개용).
+const BASE_URL = process.env.NEXT_PUBLIC_ADMIN_API_URL ?? "";
 const TOKEN_KEY = "admin.jwt";
 
 

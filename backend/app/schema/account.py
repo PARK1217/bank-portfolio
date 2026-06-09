@@ -69,8 +69,16 @@ class DepositContractInfo(BaseModel):
     product_id: int
     product_name: str
     base_rate: float
+    apply_rate: float | None = None
     period_months: int | None = None
+    effective_date: date | None = None
     maturity_date: date | None = None
+    principal_krw: int | None = None
+    # 지금까지 붙은 이자(경과이자) — 세전 단리 추정. 정기예금(DEPOSIT)만 산출.
+    accrued_interest_krw: int | None = None
+    # 만기 예상 이자 (계약 시점 스냅샷, 있으면 노출).
+    expected_interest_krw: int | None = None
+    days_elapsed: int | None = None
 
 
 class AccountDetailResponse(BaseModel):

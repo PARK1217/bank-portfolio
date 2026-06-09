@@ -39,7 +39,7 @@ const STATUS_LABEL: Record<string, { label: string; color: string }> = {
 
 
 function ScheduleContent({ loanToken }: { loanToken: string }) {
-  const { data, error, loading } = useFetch<LoanScheduleData>(`/api/loans/${loanToken}/schedule`);
+  const { data, error, loading } = useFetch<LoanScheduleData>(`/api/loans/contracts/${loanToken}/schedule`);
 
   useEffect(() => {
     if (error) showApiError(error, "상환 스케줄을 불러오지 못했습니다.");

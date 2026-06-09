@@ -175,6 +175,10 @@ class LoanDetailResponse(BaseModel):
     next_payment_date: date | None = None
     monthly_payment_krw: int
     overdue_days: int = 0
+    # 오늘까지 동적 산출 (세전 단리 추정).
+    accrued_interest_krw: int | None = None   # 미수이자: 직전 상환(예정)일~오늘 발생 정상이자
+    overdue_interest_krw: int | None = None   # 연체이자(지연배상금): 연체회차 × (정상+연체가산) × 연체일/365
+    days_since_payment: int | None = None      # 직전 상환(예정)일로부터 경과일
     exec_histories: list[LoanExecHistoryItem]
     repay_histories: list[LoanRepayItem]
 

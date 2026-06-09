@@ -28,8 +28,14 @@ interface DepositContractInfo {
   product_id: number;
   product_name: string;
   base_rate: number;
+  apply_rate: number | null;
   period_months: number | null;
+  effective_date: string | null;
   maturity_date: string | null;
+  principal_krw: number | null;
+  accrued_interest_krw: number | null;
+  expected_interest_krw: number | null;
+  days_elapsed: number | null;
 }
 
 interface TransactionItem {
@@ -170,12 +176,47 @@ function AccountDetailContent({ token }: { token: string }) {
           </CardHeader>
           <CardContent className="space-y-1 text-sm">
             <Row k="상품명" v={deposit_contract.product_name} />
-            <Row k="기본 금리" v={`${deposit_contract.base_rate.toFixed(2)}%`} />
+            <Row
+              k="적용 금리"
+              v={`${(deposit_contract.apply_rate ?? deposit_contract.base_rate).toFixed(2)}%`}
+            />
             {deposit_contract.period_months ? (
               <Row k="가입 기간" v={`${deposit_contract.period_months}개월`} />
             ) : null}
+            {deposit_contract.effective_date ? (
+              <Row k="개설일" v={deposit_contract.effective_date} />
+            ) : null}
             {deposit_contract.maturity_date ? (
               <Row k="만기일" v={deposit_contract.maturity_date} />
+            ) : null}
+            {deposit_contract.principal_krw != null ? (
+              <Row k="원금" v={fmt(deposit_contract.principal_krw)} />
+            ) : null}
+
+            {deposit_contract.accrued_interest_krw != null ? (
+              <div className="mt-2 flex items-center justify-between rounded-md bg-success/10 px-3 py-2">
+                <span className="text-muted-foreground">
+                  지금까지 붙은 이자
+                  {deposit_contract.days_elapsed != null ? (
+                    <span className="ml-1 text-[10px]">
+                      ({deposit_contract.days_elapsed}일 경과)
+                    </span>
+                  ) : null}
+                </span>
+                <span className="num-tabular font-semibold text-success">
+                  +{fmt(deposit_contract.accrued_interest_krw)}
+                </span>
+              </div>
+            ) : null}
+
+            {deposit_contract.expected_interest_krw != null ? (
+              <Row k="만기 예상 이자" v={fmt(deposit_contract.expected_interest_krw)} />
+            ) : null}
+
+            {deposit_contract.accrued_interest_krw != null ? (
+              <p className="pt-1 text-[10px] text-muted-foreground">
+                세전 단리 기준 추정치예요. 실제 지급액은 세금·정산일에 따라 달라질 수 있습니다.
+              </p>
             ) : null}
           </CardContent>
         </Card>

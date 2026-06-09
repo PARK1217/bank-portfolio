@@ -20,7 +20,7 @@ from ..errors import (
 )
 from ..exceptions import AuthError, BusinessError, NotFoundError
 from ..logging_setup import mask_account_no
-from ..schema.account import AccountSummary, TransactionItem
+from ..schema.account import AccountSummary, DepositContractInfo, TransactionItem
 from ..schema.common import MaskedAccount
 from .auth.passwords import verify_password
 from .account_verify import OWN_BANK_CODE
@@ -195,6 +195,121 @@ async def fetch_account(account_no: str, customer_no: int) -> AccountRow:
     if row is None:
         raise NotFoundError(E_NOT_FOUND, "계좌를 찾을 수 없습니다.")
     return _row_to_account(row)
+
+
+def _parse_yyyymmdd(s: str | None) -> date | None:
+    if not s or len(s) < 8:
+        return None
+    try:
+        return datetime.strptime(s[:8], "%Y%m%d").date()
+    except ValueError:
+        return None
+
+
+def _add_months(d: date, months: int) -> date:
+    """기준일에 months 개월 더한 날짜. 말일 보정(예: 1/31 +1개월 → 2/28)."""
+    import calendar
+
+    m = d.month - 1 + months
+    y = d.year + m // 12
+    mo = m % 12 + 1
+    day = min(d.day, calendar.monthrange(y, mo)[1])
+    return date(y, mo, day)
+
+
+async def fetch_deposit_contract(
+    account_no: str, balance: int, account_type_cd: str | None = None
+) -> DepositContractInfo | None:
+    """예·적금 계약 정보 + 정기예금 경과이자(지금까지 붙은 이자) 산출.
+
+    경과이자 = 원금 × 적용금리 × (경과일수 / 365)  (세전 단리 추정).
+    - 정기예금(DEPOSIT) 만 산출. 적금(INSTALL)은 매월 납입분마다 기산일이 달라
+      단순 잔액 기준 산식이 과대평가되므로 경과이자는 비워 둔다(계약 정보만 노출).
+    - 경과일수는 개설(효력)일 ~ min(오늘, 만기일) 로 클램프.
+    - 상품명/유형은 계약 스냅샷이 비어 있으면 PRODUCT 테이블로 보강.
+    """
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        row = await conn.fetchrow(
+            'SELECT dc."PRODUCT_ID", '
+            '       COALESCE(NULLIF(dc."PRODUCT_NAME_SNAPSHOT", \'\'), p."PRODUCT_NAME") AS "PRODUCT_NAME", '
+            '       COALESCE(NULLIF(dc."PRODUCT_TYPE_CD", \'\'), p."PRODUCT_TYPE_CD") AS "PRODUCT_TYPE_CD", '
+            '       dc."BASE_RATE", dc."APPLY_RATE", dc."PERIOD_MONTHS", '
+            '       dc."EFFECTIVE_DATE", dc."MATURITY_DATE", dc."EXPECTED_INTEREST", '
+            '       dc."CONTRACT_MONTHLY_AMT", dc."PAID_COUNT" '
+            'FROM public."DEPOSIT_CONTRACT" dc '
+            'LEFT JOIN public."PRODUCT" p ON p."PRODUCT_ID" = dc."PRODUCT_ID" '
+            'WHERE dc."ACCOUNT_NO" = $1 AND dc."DELETE_YN" = \'N\' '
+            'ORDER BY dc."CONTRACT_DATE" DESC NULLS LAST LIMIT 1',
+            account_no,
+        )
+    if row is None:
+        return None
+
+    eff = _parse_yyyymmdd(row["EFFECTIVE_DATE"])
+    mat = _parse_yyyymmdd(row["MATURITY_DATE"])
+    base_rate = float(row["BASE_RATE"] or 0)
+    apply_rate = float(row["APPLY_RATE"]) if row["APPLY_RATE"] is not None else None
+    rate = apply_rate if apply_rate is not None else base_rate
+    product_type = (row["PRODUCT_TYPE_CD"] or "").upper()
+    acct_type = (account_type_cd or "").upper()
+    is_deposit = product_type == "DEPOSIT" or acct_type == "DEPOSIT"
+    is_install = product_type in ("INSTALL", "INSTALLMENT") or acct_type in (
+        "INSTALL",
+        "INSTALLMENT",
+    )
+    period_months_val = row["PERIOD_MONTHS"]
+    balance_int = int(balance or 0)
+
+    # 경과이자(지금까지 붙은 이자) — 세전 단리 추정.
+    #  · 정기예금(DEPOSIT): 원금을 개설일에 1회 예치 → 단일 단리.
+    #  · 적금(INSTALL): 매월 납입분(CONTRACT_MONTHLY_AMT)을 회차별로 적산. 각 회차가
+    #    예치된 날부터 오늘(또는 만기)까지의 일수만큼 따로 단리 계산해 합산.
+    accrued: int | None = None
+    days_elapsed: int | None = None
+    principal: int | None = None
+    if eff is not None and rate > 0 and (is_deposit or is_install):
+        today = date.today()
+        end = mat if (mat is not None and today > mat) else today
+        days_elapsed = max((today - eff).days, 0)
+        principal = balance_int
+
+        if is_install:
+            monthly = int(row["CONTRACT_MONTHLY_AMT"] or 0)
+            if monthly > 0 and balance_int > 0:
+                n = round(balance_int / monthly)
+            else:
+                n = int(row["PAID_COUNT"] or 0)
+            if period_months_val:
+                n = min(n, int(period_months_val))
+            total = 0.0
+            for i in range(max(n, 0)):
+                dep = _add_months(eff, i)
+                held = (end - dep).days
+                if held > 0:
+                    total += monthly * (rate / 100.0) * (held / 365.0)
+            accrued = int(total)
+        else:
+            days = max((end - eff).days, 0)
+            accrued = int(balance_int * (rate / 100.0) * (days / 365.0))
+
+    expected = (
+        int(row["EXPECTED_INTEREST"]) if row["EXPECTED_INTEREST"] is not None else None
+    )
+
+    return DepositContractInfo(
+        product_id=int(row["PRODUCT_ID"]),
+        product_name=row["PRODUCT_NAME"] or "예·적금 상품",
+        base_rate=base_rate,
+        apply_rate=apply_rate,
+        period_months=row["PERIOD_MONTHS"],
+        effective_date=eff,
+        maturity_date=mat,
+        principal_krw=principal,
+        accrued_interest_krw=accrued,
+        expected_interest_krw=expected,
+        days_elapsed=days_elapsed,
+    )
 
 
 async def fetch_transactions(

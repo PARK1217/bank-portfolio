@@ -15,7 +15,9 @@
  * 화면 구현은 다음 세션에서. 여기는 *계약*만 구현.
  */
 
-const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8001";
+// 기본값 "" = same-origin. 브라우저가 /api 로 호출 → next.config rewrites 가 백엔드(8001)로 프록시.
+// (Cloudflare Tunnel 외부 공개 시 백엔드를 별도 노출하지 않기 위함.)
+const BASE_URL = process.env.NEXT_PUBLIC_API_URL ?? "";
 const TOKEN_STORAGE_KEY = "bank.jwt";
 
 

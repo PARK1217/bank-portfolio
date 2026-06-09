@@ -86,7 +86,8 @@ async def main() -> None:
 
     conn = await asyncpg.connect(dsn)
     try:
-        await conn.execute('TRUNCATE TABLE public."AI_FAQ" RESTART IDENTITY')
+        # CASCADE — AI_FAQ_DRAFT(신규 마이그레이션) 가 AI_FAQ 를 FK 참조하므로 필요.
+        await conn.execute('TRUNCATE TABLE public."AI_FAQ" RESTART IDENTITY CASCADE')
         # asyncpg 는 vector 타입을 직접 인식 못하므로 텍스트 리터럴 + `::vector` 캐스트.
         for (category, question, answer, _), emb in zip(rows, embeddings):
             await conn.execute(

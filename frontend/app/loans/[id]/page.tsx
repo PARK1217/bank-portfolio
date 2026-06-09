@@ -41,6 +41,9 @@ interface LoanDetailData {
   next_payment_date: string | null;
   monthly_payment_krw: number;
   overdue_days: number;
+  accrued_interest_krw: number | null;
+  overdue_interest_krw: number | null;
+  days_since_payment: number | null;
   exec_histories: LoanExecHistoryItem[];
   repay_histories: LoanRepayItem[];
 }
@@ -57,7 +60,7 @@ const dtFmt = new Intl.DateTimeFormat("ko-KR", {
 
 
 function DetailContent({ loanToken }: { loanToken: string }) {
-  const { data, error, loading } = useFetch<LoanDetailData>(`/api/loans/${loanToken}`);
+  const { data, error, loading } = useFetch<LoanDetailData>(`/api/loans/contracts/${loanToken}`);
 
   useEffect(() => {
     if (error) showApiError(error, "대출 정보를 불러오지 못했습니다.");
@@ -80,6 +83,43 @@ function DetailContent({ loanToken }: { loanToken: string }) {
           </div>
         ) : null}
       </section>
+
+      {data.accrued_interest_krw != null || data.overdue_interest_krw != null ? (
+        <Card>
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">오늘까지 발생한 이자</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-1.5 text-sm">
+            {data.accrued_interest_krw != null ? (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">
+                  미수이자
+                  {data.days_since_payment != null ? (
+                    <span className="ml-1 text-[10px]">(직전 상환일 +{data.days_since_payment}일)</span>
+                  ) : null}
+                </span>
+                <span className="num-tabular font-semibold">{fmt(data.accrued_interest_krw)}</span>
+              </div>
+            ) : null}
+            {data.overdue_interest_krw != null ? (
+              <div className="flex items-center justify-between">
+                <span className="text-muted-foreground">
+                  연체이자(지연배상금)
+                  {data.overdue_days > 0 ? (
+                    <span className="ml-1 text-[10px]">({data.overdue_days}일 연체)</span>
+                  ) : null}
+                </span>
+                <span className="num-tabular font-semibold text-destructive">
+                  {fmt(data.overdue_interest_krw)}
+                </span>
+              </div>
+            ) : null}
+            <p className="pt-1 text-[10px] text-muted-foreground">
+              세전 단리 기준 추정치예요. 실제 청구액은 정산일·상환방식에 따라 달라질 수 있습니다.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
 
       <section className="grid gap-3 sm:grid-cols-2">
         <Card>

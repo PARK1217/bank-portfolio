@@ -33,8 +33,8 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { signIn } = useAuth();
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState("park@daon.example");
+  const [password, setPassword] = useState("demo1234");
   const [loading, setLoading] = useState(false);
 
   async function onSubmit(e: React.FormEvent) {
@@ -71,6 +71,9 @@ function LoginForm() {
           <CardDescription>이메일과 비밀번호로 로그인하세요.</CardDescription>
         </CardHeader>
         <CardContent>
+          <div className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-center text-xs text-muted-foreground">
+            🔑 데모 계정이 미리 입력돼 있어요 — <span className="font-medium text-foreground">로그인 버튼만</span> 누르면 됩니다.
+          </div>
           <form onSubmit={onSubmit} className="space-y-4">
             <div className="space-y-1.5">
               <label htmlFor="email" className="text-xs font-medium text-muted-foreground">

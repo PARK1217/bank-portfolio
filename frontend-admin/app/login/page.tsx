@@ -10,7 +10,7 @@ import { ApiError } from "@/lib/api";
 export default function AdminLoginPage() {
   const { login } = useAdminAuth();
   const [employeeNo, setEmployeeNo] = useState("ADMIN001");
-  const [password, setPassword] = useState("");
+  const [password, setPassword] = useState("admin1234");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -38,6 +38,9 @@ export default function AdminLoginPage() {
           <CardDescription>임직원 계정으로 로그인</CardDescription>
         </CardHeader>
         <CardContent>
+          <div className="mb-4 rounded-md border border-primary/30 bg-primary/5 px-3 py-2 text-center text-xs text-muted-foreground">
+            🔑 데모 계정이 미리 입력돼 있어요 — <span className="font-medium text-foreground">로그인 버튼만</span> 누르면 됩니다.
+          </div>
           <form onSubmit={onSubmit} className="space-y-3">
             <label className="block space-y-1.5">
               <span className="text-xs font-medium text-muted-foreground">사번</span>

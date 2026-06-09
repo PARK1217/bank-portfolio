@@ -46,6 +46,7 @@ from ..service.loan_attach import (
 )
 from ..service.loan import (
     apply_loan,
+    compute_loan_accrual,
     execute_loan,
     fetch_application_status,
     fetch_loan_detail,
@@ -302,8 +303,12 @@ async def detail(
     principal = int(c["CONTRACT_LIMIT"] or 0)
     used = int(c["CURRENT_USAGE"] or 0)
     rate = float(c["CONTRACT_RATE"] or 0.0)
+    overdue_spread = float(c.get("OVERDUE_SPREAD_RATE") or 0.0)
     schedule_count = int(c.get("schedule_count") or 0)
     next_total = int(c.get("next_scheduled_total") or 0)
+    accrual = await compute_loan_accrual(
+        contract_no, used, rate, overdue_spread, c.get("CONTRACT_DATE")
+    )
     return LoanDetailResponse(
         loan_token=loan_token,
         loan_contract_no_masked=mask_account_no(contract_no),
@@ -314,7 +319,10 @@ async def detail(
         period_months=schedule_count or 12,
         next_payment_date=_parse_date(c.get("next_scheduled_date")),
         monthly_payment_krw=next_total,
-        overdue_days=0,
+        overdue_days=accrual["overdue_days"],
+        accrued_interest_krw=accrual["accrued_interest_krw"],
+        overdue_interest_krw=accrual["overdue_interest_krw"],
+        days_since_payment=accrual["days_since_payment"],
         exec_histories=[
             LoanExecHistoryItem(
                 exec_seq=int(e["EXEC_SEQ"]),
