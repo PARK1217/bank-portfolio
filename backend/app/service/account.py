@@ -209,6 +209,19 @@ async def fetch_account_holder(account_no: str, customer_no: int) -> str | None:
         )
 
 
+async def set_account_hidden(account_no: str, customer_no: int, hidden: bool) -> None:
+    """계좌 숨김/표시 토글 (HIDDEN_YN). 본인 계좌만."""
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(
+            'UPDATE public."ACCOUNT" SET "HIDDEN_YN" = $1, "UPDATED_AT" = NOW() '
+            'WHERE "ACCOUNT_NO" = $2 AND "CUSTOMER_NO" = $3 AND "DELETE_YN" = \'N\'',
+            "Y" if hidden else "N",
+            account_no,
+            customer_no,
+        )
+
+
 def _parse_yyyymmdd(s: str | None) -> date | None:
     if not s or len(s) < 8:
         return None

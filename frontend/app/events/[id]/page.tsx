@@ -183,7 +183,7 @@ export default function EventDetailPage() {
               종료된 이벤트입니다.
             </div>
           ) : null}
-          <div className="whitespace-pre-wrap text-sm leading-7">{data.body}</div>
+          <div className="whitespace-pre-wrap text-sm leading-7">{data.body.replace(/\\n/g, "\n")}</div>
         </CardContent>
       </Card>
       {(data.prev_id || data.next_id) && (

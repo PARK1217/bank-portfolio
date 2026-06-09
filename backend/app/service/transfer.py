@@ -332,7 +332,7 @@ async def _process_intra_bank(
             # 출금/입금 계좌 사전순 잠금
             rows = await conn.fetch(
                 'SELECT "ACCOUNT_NO", "CUSTOMER_NO", "BALANCE", "ACCOUNT_STATUS_CD", '
-                '       "ACCOUNT_HOLDER_NAME", "DELETE_YN" '
+                '       "ACCOUNT_TYPE_CD", "ACCOUNT_HOLDER_NAME", "DELETE_YN" '
                 'FROM public."ACCOUNT" WHERE "ACCOUNT_NO" IN ($1, $2) FOR UPDATE',
                 lock_first,
                 lock_second,
@@ -345,6 +345,15 @@ async def _process_intra_bank(
                 raise NotFoundError(E_NOT_FOUND, "출금 계좌를 찾을 수 없습니다.")
             if to_row is None or to_row["DELETE_YN"] == "Y":
                 raise NotFoundError(E_NOT_FOUND, "입금 계좌를 찾을 수 없습니다.")
+
+            # 출금계좌 타입 가드 — 정기예금/적금/대출 계좌는 출금 불가.
+            # (마이너스통장은 SAVING 타입이므로 허용.)
+            from_type = (from_row["ACCOUNT_TYPE_CD"] or "").upper()
+            if from_type in ("DEPOSIT", "INSTALL", "INSTALLMENT", "LOAN"):
+                raise BusinessError(
+                    E_VALIDATION,
+                    "정기예금·적금·대출 계좌에서는 이체 출금을 할 수 없습니다.",
+                )
 
             from_balance = int(from_row["BALANCE"] or 0)
             to_balance = int(to_row["BALANCE"] or 0)

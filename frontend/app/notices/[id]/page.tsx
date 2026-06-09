@@ -101,7 +101,7 @@ export default function NoticeDetailPage() {
               <p className="text-xs text-muted-foreground">{data.author}</p>
             )}
           </div>
-          <div className="whitespace-pre-wrap text-sm leading-7">{data.body}</div>
+          <div className="whitespace-pre-wrap text-sm leading-7">{data.body.replace(/\\n/g, "\n")}</div>
         </CardContent>
       </Card>
       {(data.prev_id || data.next_id) && (

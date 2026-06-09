@@ -82,6 +82,14 @@ function NewAutoTransferForm() {
     () => (accountsData?.accounts ?? []).filter((a) => !a.hidden && a.currency === "KRW"),
     [accountsData],
   );
+  // 출금 가능한 계좌만 — 입출금식(SAVING, 마이너스통장 포함). 예금·적금·대출 제외.
+  const withdrawAccounts = useMemo(
+    () =>
+      accounts.filter(
+        (a) => !["DEPOSIT", "INSTALL", "INSTALLMENT", "LOAN"].includes(a.account_type_cd),
+      ),
+    [accounts],
+  );
   const { data: favorites } = useFetch<FavoriteItem[]>("/api/transfer/favorites");
 
   const [fromToken, setFromToken] = useState("");
@@ -106,8 +114,8 @@ function NewAutoTransferForm() {
   const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
-    if (accounts.length && !fromToken) setFromToken(accounts[0].account_token);
-  }, [accounts, fromToken]);
+    if (withdrawAccounts.length && !fromToken) setFromToken(withdrawAccounts[0].account_token);
+  }, [withdrawAccounts, fromToken]);
 
   // 시작일 기본 = 오늘
   useEffect(() => {
@@ -253,7 +261,7 @@ function NewAutoTransferForm() {
               onChange={(e) => setFromToken(e.target.value)}
               required
             >
-              {accounts.map((a) => (
+              {withdrawAccounts.map((a) => (
                 <option key={a.account_token} value={a.account_token}>
                   {(a.alias ?? accountTypeLabel(a.account_type_cd)) + " · " + a.account_no + " · " + fmt(a.balance)}
                 </option>

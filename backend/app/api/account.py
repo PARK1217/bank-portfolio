@@ -11,7 +11,9 @@ from ..schema.account import (
     AccountCloseRequest,
     AccountCloseResponse,
     AccountDetailResponse,
+    AccountHidePatch,
     AccountListResponse,
+    AccountSummary,
     DashboardResponse,
     PassbookPageResponse,
     TransactionListResponse,
@@ -26,6 +28,7 @@ from ..service.account import (
     issue_account_tokens,
     issue_tx_token,
     resolve_account_token,
+    set_account_hidden,
     to_account_summary,
     to_tx_item,
 )
@@ -90,6 +93,20 @@ async def get_account_detail(
         once_limit_krw=row.daily_withdraw_limit,  # 명세 시트 확정 후 보정
         recent_transactions=recent_items,
     )
+
+
+@router.patch("/{account_token}/hide", response_model=AccountSummary)
+async def set_hidden(
+    account_token: str,
+    req: AccountHidePatch,
+    user: CurrentCustomer = Depends(current_customer),
+    tokens: TokenService = Depends(get_token_service),
+) -> AccountSummary:
+    account_no = await resolve_account_token(tokens, account_token, user.customer_no)
+    await fetch_account(account_no, user.customer_no)  # 본인 검증 (없으면 404)
+    await set_account_hidden(account_no, user.customer_no, req.hidden)
+    row = await fetch_account(account_no, user.customer_no)
+    return to_account_summary(row, account_token)
 
 
 @router.post("/{account_token}/close", response_model=AccountCloseResponse)
