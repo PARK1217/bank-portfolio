@@ -13,11 +13,13 @@ from ..schema.account import (
     AccountDetailResponse,
     AccountListResponse,
     DashboardResponse,
+    PassbookPageResponse,
     TransactionListResponse,
 )
 from ..service.account import (
     close_account,
     fetch_account,
+    fetch_account_holder,
     fetch_accounts_for,
     fetch_deposit_contract,
     fetch_transactions,
@@ -151,4 +153,42 @@ async def list_transactions(
         items.append(to_tx_item(tx, tx_token))
     return TransactionListResponse(
         items=items, page=page, size=size, has_next=has_next
+    )
+
+
+# ---------------------------------------------------------------------------
+# AC-003 통장 페이지 (실물 통장 렌더 + 인쇄)
+# ---------------------------------------------------------------------------
+
+@router.get("/{account_token}/passbook", response_model=PassbookPageResponse)
+async def passbook(
+    account_token: str,
+    page: int = Query(1, ge=1),
+    rows_per_page: int = Query(20, ge=1, le=60),
+    user: CurrentCustomer = Depends(current_customer),
+    tokens: TokenService = Depends(get_token_service),
+) -> PassbookPageResponse:
+    account_no = await resolve_account_token(tokens, account_token, user.customer_no)
+    row = await fetch_account(account_no, user.customer_no)  # 본인 검증
+    holder = await fetch_account_holder(account_no, user.customer_no)
+    tx_rows, _ = await fetch_transactions(
+        account_no,
+        user.customer_no,
+        limit=rows_per_page,
+        offset=(page - 1) * rows_per_page,
+    )
+    items = []
+    for tx in tx_rows:
+        tx_token = await issue_tx_token(tokens, tx.tx_id, user.customer_no)
+        items.append(to_tx_item(tx, tx_token))
+    return PassbookPageResponse(
+        account_token=account_token,
+        page=page,
+        rows=items,
+        rendered_svg=None,
+        holder_name=holder,
+        account_no=row.account_no,
+        account_alias=row.account_alias,
+        account_type_cd=row.account_type_cd,
+        bank_name="다온뱅크",
     )

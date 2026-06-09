@@ -40,6 +40,11 @@ interface PassbookPageResponse {
   page: number;
   rows: TransactionItem[];
   rendered_svg: string | null;
+  holder_name: string | null;
+  account_no: string | null;
+  account_alias: string | null;
+  account_type_cd: string | null;
+  bank_name: string;
 }
 
 
@@ -264,11 +269,36 @@ function PassbookContent({ token }: { token: string }) {
 
   const hasNext = data.rows.length === ROWS_PER_PAGE;
 
+  const bankName = data.account_alias
+    ? `${data.bank_name} · ${data.account_alias}`
+    : data.bank_name;
+  const accountNo = data.account_no ?? data.account_token.slice(0, 12).toUpperCase();
+  const holderName = data.holder_name ?? "고객";
+
   return (
     <div className="space-y-3">
-      <Card>
-        <CardHeader className="pb-2">
-          <CardTitle className="text-sm text-muted-foreground">계좌 {data.account_token.slice(0, 8)}…</CardTitle>
+      {/* 인쇄 전용 스타일 — 인쇄 시 통장 영역만 출력 */}
+      <style>{`
+        @media print {
+          body * { visibility: hidden !important; }
+          .passbook-print, .passbook-print * { visibility: visible !important; }
+          .passbook-print { position: absolute; left: 0; top: 0; width: 100%; border: none !important; }
+          .no-print { display: none !important; }
+          @page { margin: 12mm; }
+        }
+      `}</style>
+
+      <div className="no-print flex justify-end">
+        <Button size="sm" onClick={() => window.print()}>
+          🖨️ 인쇄하기
+        </Button>
+      </div>
+
+      <Card className="passbook-print">
+        <CardHeader className="no-print pb-2">
+          <CardTitle className="text-sm text-muted-foreground">
+            {data.account_alias ?? accountNo}
+          </CardTitle>
         </CardHeader>
         <CardContent className="px-3 pb-3">
           {data.rendered_svg ? (
@@ -280,9 +310,9 @@ function PassbookContent({ token }: { token: string }) {
           ) : (
             <div className="overflow-hidden rounded-md border">
               <PassbookSvg
-                bankName="다온뱅크 통장"
-                maskedAccountNo={data.account_token.slice(0, 12).toUpperCase()}
-                holderName="고객"
+                bankName={bankName}
+                maskedAccountNo={accountNo}
+                holderName={holderName}
                 page={data.page}
                 rows={data.rows}
               />
@@ -291,7 +321,7 @@ function PassbookContent({ token }: { token: string }) {
         </CardContent>
       </Card>
 
-      <div className="flex items-center justify-between text-xs">
+      <div className="no-print flex items-center justify-between text-xs">
         <Button
           variant="outline"
           size="sm"

@@ -197,6 +197,18 @@ async def fetch_account(account_no: str, customer_no: int) -> AccountRow:
     return _row_to_account(row)
 
 
+async def fetch_account_holder(account_no: str, customer_no: int) -> str | None:
+    """통장 표기용 예금주명. 본인 계좌만."""
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        return await conn.fetchval(
+            'SELECT "ACCOUNT_HOLDER_NAME" FROM public."ACCOUNT" '
+            'WHERE "ACCOUNT_NO" = $1 AND "CUSTOMER_NO" = $2 AND "DELETE_YN" = \'N\'',
+            account_no,
+            customer_no,
+        )
+
+
 def _parse_yyyymmdd(s: str | None) -> date | None:
     if not s or len(s) < 8:
         return None
