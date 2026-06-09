@@ -59,8 +59,15 @@ def init_tracing(app: FastAPI) -> bool:
     os.environ.setdefault("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
     os.environ.setdefault("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL", "http/protobuf")
 
+    # OTLP export 가 실패(Phoenix 미수신)해도 요청 스레드를 막지 않도록 export 타임아웃 단축.
+    os.environ.setdefault("OTEL_EXPORTER_OTLP_TRACES_TIMEOUT", "3")
+    os.environ.setdefault("OTEL_BSP_EXPORT_TIMEOUT", "3000")
+
     try:
-        register(project_name=project, endpoint=f"{endpoint}/v1/traces")
+        # batch=True → BatchSpanProcessor(백그라운드 스레드)로 비동기 export.
+        # 기본 batch=False 는 SimpleSpanProcessor(동기)라 Phoenix 연결 실패 시
+        # 재시도하며 응답(특히 챗봇)을 수십 초 지연시킨다.
+        register(project_name=project, endpoint=f"{endpoint}/v1/traces", batch=True)
         FastAPIInstrumentor.instrument_app(app)
         HTTPXClientInstrumentor().instrument()
         # asyncpg 자동 계측 — DB 쿼리 SQL/duration/exception 캡처.
