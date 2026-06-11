@@ -69,6 +69,15 @@ export function accountTypeLabel(code: string | null | undefined): string {
   return ACCOUNT_TYPE_LABEL[code] ?? code;
 }
 
+// 출금계좌로 쓸 수 없는 계좌 타입 — 정기예금·적금·대출은 자유 출금 불가.
+// (백엔드 transfer.py 의 출금계좌 제한과 동일 기준. 통화(KRW) 조건은 호출부에서 별도 처리.)
+const NON_TRANSFERABLE_ACCOUNT_TYPES = ["DEPOSIT", "INSTALL", "INSTALLMENT", "LOAN"];
+
+export function isTransferableAccountType(code: string | null | undefined): boolean {
+  if (!code) return false;
+  return !NON_TRANSFERABLE_ACCOUNT_TYPES.includes(code.toUpperCase());
+}
+
 // ACCOUNT.ACCOUNT_STATUS_CD — 5050/NORMAL 둘 다 "정상" 처리
 const ACCOUNT_STATUS_LABEL: Record<string, string> = {
   "5050": "정상",

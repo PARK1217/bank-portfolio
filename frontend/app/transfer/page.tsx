@@ -12,7 +12,7 @@ import { api } from "@/lib/api";
 import { useFetch } from "@/lib/use-fetch";
 import { setTransferDraft } from "@/lib/transfer-session";
 import { showApiError } from "@/lib/toast";
-import { accountTypeLabel } from "@/lib/labels";
+import { accountTypeLabel, isTransferableAccountType } from "@/lib/labels";
 
 
 // ---------------------------------------------------------------------------
@@ -82,14 +82,14 @@ function TransferForm() {
     useFetch<AccountListData>("/api/accounts");
 
   // 출금 가능한 계좌만 — 입출금식(SAVING, 마이너스통장 포함)만 허용.
-  // 정기예금(DEPOSIT)·적금(INSTALL)·대출(LOAN)은 출금계좌로 선택 불가.
+  // 정기예금(DEPOSIT)·적금(INSTALL)·대출(LOAN)은 출금계좌로 선택 불가 (isTransferableAccountType).
   const accounts = useMemo(
     () =>
       (accountsData?.accounts ?? []).filter(
         (a) =>
           !a.hidden &&
           a.currency === "KRW" &&
-          !["DEPOSIT", "INSTALL", "INSTALLMENT", "LOAN"].includes(a.account_type_cd),
+          isTransferableAccountType(a.account_type_cd),
       ),
     [accountsData],
   );

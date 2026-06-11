@@ -10,7 +10,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { useFetch } from "@/lib/use-fetch";
 import { showApiError } from "@/lib/toast";
 import { cn } from "@/lib/utils";
-import { accountTypeLabel, txTypeLabel } from "@/lib/labels";
+import { accountTypeLabel, isTransferableAccountType, txTypeLabel } from "@/lib/labels";
 
 
 interface AccountSummary {
@@ -104,6 +104,8 @@ function AccountDetailContent({ token }: { token: string }) {
   const status = STATUS_META[account.status_cd] ?? null;
   const isForeign = account.currency && account.currency !== "KRW";
   const closed = account.status_cd === "CLOSED";
+  // 정기예금·적금·대출·외화는 KRW 자유 이체가 안 되므로 이체 버튼·한도를 노출하지 않음.
+  const transferable = isTransferableAccountType(account.account_type_cd) && !isForeign;
 
   return (
     <div className="space-y-6">
@@ -135,13 +137,15 @@ function AccountDetailContent({ token }: { token: string }) {
       </section>
 
       <section className="flex flex-wrap gap-2">
-        <Link
-          href={`/transfer?from=${token}&from_no=${encodeURIComponent(account.account_no)}`}
-          className={cn(buttonVariants(), "flex-1 min-w-[120px]", closed ? "pointer-events-none opacity-40" : "")}
-          aria-disabled={closed}
-        >
-          이체
-        </Link>
+        {transferable ? (
+          <Link
+            href={`/transfer?from=${token}&from_no=${encodeURIComponent(account.account_no)}`}
+            className={cn(buttonVariants(), "flex-1 min-w-[120px]", closed ? "pointer-events-none opacity-40" : "")}
+            aria-disabled={closed}
+          >
+            이체
+          </Link>
+        ) : null}
         <Link
           href={`/accounts/${token}/transactions`}
           className={cn(buttonVariants({ variant: "outline" }), "flex-1 min-w-[120px]")}
@@ -162,7 +166,7 @@ function AccountDetailContent({ token }: { token: string }) {
         </CardHeader>
         <CardContent className="grid grid-cols-2 gap-1.5 pt-0 sm:grid-cols-3">
           <ManageLink href={`/accounts/${token}/edit`} label="별명 변경" />
-          <ManageLink href={`/accounts/${token}/limit`} label="이체 한도" />
+          {transferable ? <ManageLink href={`/accounts/${token}/limit`} label="이체 한도" /> : null}
           <ManageLink href={`/accounts/${token}/hide`} label={account.hidden ? "숨김 해제" : "숨기기"} />
           <ManageLink href={`/accounts/${token}/lost`} label="분실 신고" tone="warn" />
           <ManageLink href={`/accounts/${token}/close`} label="계좌 해지" tone="destructive" disabled={closed} />
@@ -222,7 +226,7 @@ function AccountDetailContent({ token }: { token: string }) {
         </Card>
       ) : null}
 
-      {daily_limit_krw != null || once_limit_krw != null ? (
+      {transferable && (daily_limit_krw != null || once_limit_krw != null) ? (
         <Card>
           <CardHeader>
             <CardTitle className="text-base">이체 한도</CardTitle>
