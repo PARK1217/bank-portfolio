@@ -346,7 +346,25 @@ function PrecheckDashboard({ productId }: { productId: number }) {
                         desired={desiredN}
                         periodMonths={periodN}
                         isCurrent={product.product_id === productId}
-                        onApply={() => router.push(`/loans/${product.product_id}/apply`)}
+                        onApply={() => {
+                          // 비교에서 다른 상품을 골라도 입력값(소득·희망·기간)을 그대로 이어
+                          // 신청 화면이 prefill 되도록 draft 를 그 상품 기준으로 재패치.
+                          // 한도는 그 상품 상한으로 캡, 금리는 현재 상품이면 정밀 계산값·아니면 게시 기본금리.
+                          patchLoanDraft({
+                            product_id: product.product_id,
+                            annual_income_krw: incomeN,
+                            annual_debt_total_krw: debtN,
+                            desired_amount_krw: desiredN,
+                            period_months: periodN,
+                            simulated_dsr_pct: result.simulated_dsr_pct,
+                            max_amount_krw: Math.min(result.max_amount_krw, product.max_amount),
+                            applicable_rate:
+                              product.product_id === productId
+                                ? result.applicable_rate
+                                : product.base_rate,
+                          });
+                          router.push(`/loans/${product.product_id}/apply`);
+                        }}
                       />
                     ))}
                 </div>
