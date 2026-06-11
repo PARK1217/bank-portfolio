@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
-import { AlertCircle, CheckCircle2, TrendingDown, Wallet, Percent, Calendar } from "lucide-react";
+import { AlertCircle, CheckCircle2, ChevronDown, ChevronUp, TrendingDown, Wallet, Percent, Calendar } from "lucide-react";
 import { Protected } from "@/components/protected";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,6 +73,8 @@ function PrecheckDashboard({ productId }: { productId: number }) {
   const [currentProduct, setCurrentProduct] = useState<LoanProduct | null>(null);
   const [profile, setProfile] = useState<PrecheckProfile | null>(null);
   const [incomeEdited, setIncomeEdited] = useState(false);
+  // 상품을 골라 들어온 사용자는 '내 상품'이 주인공 — 비교는 기본 접힘(옵션).
+  const [showCompare, setShowCompare] = useState(false);
 
   const num = (s: string) => parseInt(s.replace(/[^0-9]/g, ""), 10) || 0;
   const incomeN = num(income);
@@ -321,15 +323,43 @@ function PrecheckDashboard({ productId }: { productId: number }) {
             periodMonths={periodN}
           />
 
-          {/* 다중 상품 비교 */}
-          {products.length > 0 ? (
+          {/* 정식 신청 (현재 상품 기준) — 주 액션 (비교보다 위) */}
+          {result.eligible ? (
+            <Button
+              type="button"
+              className="w-full"
+              size="lg"
+              onClick={() => router.push(`/loans/${productId}/apply`)}
+            >
+              {currentProduct?.product_name ?? "이 상품"}으로 정식 신청하기 →
+            </Button>
+          ) : null}
+
+          {/* 다른 상품과 비교 — 기본 접힘 (상품 클릭으로 온 사용자는 내 상품이 주인공) */}
+          {products.length > 1 ? (
             <Card>
-              <CardHeader>
-                <CardTitle className="text-base">대출 상품별 비교 ({products.length}종)</CardTitle>
-                <CardDescription>
-                  내 가능 한도 <strong>{fmt(result.max_amount_krw)}</strong> 안에서 각 상품의 한도·금리·월 상환을 한눈에.
-                </CardDescription>
-              </CardHeader>
+              <button
+                type="button"
+                className="w-full text-left"
+                onClick={() => setShowCompare((v) => !v)}
+                aria-expanded={showCompare}
+              >
+                <CardHeader className="flex-row items-center justify-between space-y-0">
+                  <div className="space-y-1">
+                    <CardTitle className="text-base">더 나은 조건 비교하기</CardTitle>
+                    <CardDescription>
+                      전체 대출 {products.length}종을 내 가능 한도{" "}
+                      <strong>{fmt(result.max_amount_krw)}</strong> 기준으로 비교
+                    </CardDescription>
+                  </div>
+                  {showCompare ? (
+                    <ChevronUp className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="h-5 w-5 shrink-0 text-muted-foreground" />
+                  )}
+                </CardHeader>
+              </button>
+              {showCompare ? (
               <CardContent>
                 <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
                   {products
@@ -369,19 +399,8 @@ function PrecheckDashboard({ productId }: { productId: number }) {
                     ))}
                 </div>
               </CardContent>
+              ) : null}
             </Card>
-          ) : null}
-
-          {/* 정식 신청 (현재 상품 기준) */}
-          {result.eligible ? (
-            <Button
-              type="button"
-              className="w-full"
-              size="lg"
-              onClick={() => router.push(`/loans/${productId}/apply`)}
-            >
-              {currentProduct?.product_name ?? "이 상품"}으로 정식 신청하기 →
-            </Button>
           ) : null}
         </>
       ) : null}
