@@ -127,8 +127,8 @@ export default function Page() {
           )}
         </div>
         <div className="mt-6 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
-          <span>⚡ 당행 이체 즉시 처리 (&lt; 100ms)</span>
-          <span>🛡️ FDS 이상거래 자동 탐지</span>
+          <span>⚡ 당행 이체 즉시 처리</span>
+          <span>🛡️ 이상거래 자동 탐지</span>
           <span>🤖 AI 챗봇 (약관 출처 인용)</span>
         </div>
       </section>
