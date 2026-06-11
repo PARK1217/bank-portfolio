@@ -34,6 +34,7 @@ from .api.favorite_account import router as favorite_account_router
 from .api.dashboard import router as dashboard_router
 from .api.device import router as device_router
 from .api.faq import router as faq_router
+from .api.interbank import router as interbank_router
 from .api.limit_change import router as limit_change_router
 from .api.loan import router as loan_router
 from .api.notice import router as notice_router
@@ -245,6 +246,7 @@ api.include_router(signup_router)
 # FastAPI 는 등록 순서대로 매칭하므로 static 우선이 핵심.
 api.include_router(limit_change_router)
 api.include_router(account_router)
+api.include_router(interbank_router)
 api.include_router(transactions_router)
 api.include_router(dashboard_router)
 # product_open_router 가 `/products/{id}/terms`, `/products/{id}/open-*`, `/products/complete/{token}`
