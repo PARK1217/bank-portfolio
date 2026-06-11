@@ -13,6 +13,7 @@ import structlog
 from ..db import get_pool
 from ..errors import E_NOT_FOUND, E_VALIDATION
 from ..exceptions import BusinessError, NotFoundError
+from . import eligibility
 from .account import fetch_account, resolve_account_token
 from .token import ResourceType, TokenService
 
@@ -90,7 +91,8 @@ async def open_installment(
     async with pool.acquire() as conn:
         # 상품 검증
         prod = await conn.fetchrow(
-            'SELECT "PRODUCT_ID", "PRODUCT_TYPE_CD", "PRODUCT_NAME" '
+            'SELECT "PRODUCT_ID", "PRODUCT_TYPE_CD", "PRODUCT_NAME", '
+            f'       {eligibility.PRODUCT_ELIGIBILITY_COLUMNS} '
             'FROM public."PRODUCT" '
             'WHERE "PRODUCT_ID" = $1 AND "DELETE_YN" = \'N\'',
             product_id,
@@ -102,6 +104,8 @@ async def open_installment(
                 E_VALIDATION,
                 "적금 상품이 아닙니다. (PRODUCT_TYPE_CD=INSTALL 만 지원)",
             )
+        # 가입 자격(연령·대상) 미달이면 거부 (서버 최종 차단).
+        await eligibility.assert_eligible(conn, customer_no, prod)
 
         async with conn.transaction():
             # 약관 동의 영구화 — 가입 실패 시 함께 롤백되도록 같은 트랜잭션에서.

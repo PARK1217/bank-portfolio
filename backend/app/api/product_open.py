@@ -26,7 +26,7 @@ from pydantic import BaseModel, Field
 from ..db import get_pool
 from ..errors import E_NOT_FOUND, E_VALIDATION
 from ..exceptions import BusinessError, NotFoundError
-from ..service import account_product_map
+from ..service import account_product_map, eligibility
 from ..service.auth import CurrentCustomer, current_customer, get_token_service
 from ..service.auth.passwords import hash_password
 from ..service.token import TokenService
@@ -225,7 +225,8 @@ async def post_product_terms(
 
 async def _fetch_and_validate_product(conn, product_id: int, expected_type: str | tuple[str, ...]) -> dict:
     product = await conn.fetchrow(
-        'SELECT "PRODUCT_ID", "PRODUCT_NAME", "PRODUCT_TYPE_CD" '
+        'SELECT "PRODUCT_ID", "PRODUCT_NAME", "PRODUCT_TYPE_CD", '
+        f'       {eligibility.PRODUCT_ELIGIBILITY_COLUMNS} '
         'FROM public."PRODUCT" WHERE "PRODUCT_ID" = $1 AND "DELETE_YN" = \'N\'',
         product_id,
     )
@@ -248,7 +249,11 @@ async def _open_common(
     password_plain: str | None,
     alias: str | None,
 ) -> str:
-    """타입 공통 ACCOUNT INSERT — 신규 account_no 생성·홀더 조회·한도 정책."""
+    """타입 공통 ACCOUNT INSERT — 신규 account_no 생성·홀더 조회·한도 정책.
+
+    가입 자격(연령·대상) 미달이면 INSERT 전에 거부 (서버 최종 차단).
+    """
+    await eligibility.assert_eligible(conn, customer_no, product)
     daily_w, daily_t = _default_limits(customer_no)
     account_no = await _generate_account_no(conn)
     holder = await _holder_name(conn, customer_no)
@@ -266,6 +271,25 @@ async def _open_common(
     )
     account_product_map.set_product(account_no, int(product["PRODUCT_ID"]))
     return account_no
+
+
+class EligibilityResponse(BaseModel):
+    eligible: bool
+    reason: str | None = None
+    target_customer_cd: str | None = None
+    min_age: int | None = None
+    max_age: int | None = None
+
+
+@router.get("/{product_id}/eligibility", response_model=EligibilityResponse)
+async def get_product_eligibility(
+    product_id: int,
+    user: CurrentCustomer = Depends(current_customer),
+) -> EligibilityResponse:
+    """상품 가입 자격 프리체크 — 로그인 고객 기준 {eligible, reason, …} (프론트 안내·비활성용)."""
+    pool = get_pool()
+    async with pool.acquire() as conn:
+        return EligibilityResponse(**await eligibility.get_eligibility(conn, user.customer_no, product_id))
 
 
 async def _persist_consents(

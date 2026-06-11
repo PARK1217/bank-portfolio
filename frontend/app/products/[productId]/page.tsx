@@ -7,8 +7,17 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Spinner } from "@/components/ui/spinner";
 import { buttonVariants } from "@/components/ui/button";
 import { useFetch } from "@/lib/use-fetch";
+import { useAuth } from "@/lib/auth";
 import { showApiError } from "@/lib/toast";
 import { cn } from "@/lib/utils";
+
+interface EligibilityResponse {
+  eligible: boolean;
+  reason: string | null;
+  target_customer_cd: string | null;
+  min_age: number | null;
+  max_age: number | null;
+}
 
 
 interface ProductSummary {
@@ -80,6 +89,12 @@ function openCtaTarget(productId: number, type: string): { href: string; label: 
 
 function DetailContent({ productId }: { productId: string }) {
   const { data, error, loading } = useFetch<ProductDetailData>(`/api/products/${productId}`);
+  // 로그인 상태에서만 가입 자격 프리체크 (게스트는 정상 CTA — 실제 차단은 서버 개설 시).
+  const { isAuthenticated } = useAuth();
+  const { data: elig } = useFetch<EligibilityResponse>(
+    `/api/products/${productId}/eligibility`,
+    { enabled: isAuthenticated },
+  );
 
   useEffect(() => {
     if (error) showApiError(error, "상품 정보를 불러오지 못했습니다.");
@@ -100,6 +115,7 @@ function DetailContent({ productId }: { productId: string }) {
 
   const { product, periods, rate_policies, bonus_conditions, terms_mappings } = data;
   const cta = openCtaTarget(product.product_id, product.product_type_cd);
+  const ineligible = isAuthenticated && elig != null && !elig.eligible;
   const maxBonusRate = bonus_conditions.reduce((sum, b) => sum + b.bonus_rate, 0);
 
   return (
@@ -228,7 +244,19 @@ function DetailContent({ productId }: { productId: string }) {
         </Card>
       ) : null}
 
-      {cta ? (
+      {cta && ineligible ? (
+        <div className="space-y-2">
+          <div className="rounded-md border border-destructive/30 bg-destructive/10 p-3 text-sm text-destructive">
+            {elig?.reason ?? "이 상품의 가입 대상이 아닙니다."}
+          </div>
+          <span
+            className={cn(buttonVariants(), "w-full pointer-events-none opacity-50")}
+            aria-disabled
+          >
+            {cta.label} (가입 불가)
+          </span>
+        </div>
+      ) : cta ? (
         <div className="space-y-2">
           <Link href={cta.href} className={cn(buttonVariants(), "w-full")}>
             {cta.label} →
