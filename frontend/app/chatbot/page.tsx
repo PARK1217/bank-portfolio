@@ -313,7 +313,7 @@ function ChatScreen() {
         <div>
           <h1 className="text-base font-semibold">상담 챗봇</h1>
           <p className="text-xs text-muted-foreground">
-            3-tier RAG: 키워드 → FAQ → 약관 검색. 정보 부족 시 상담원 연결을 제안합니다.
+            약관·FAQ를 근거로 답변하고, 정보가 부족하면 상담원 연결을 제안합니다.
           </p>
         </div>
         <div className="flex items-center gap-2 text-xs">

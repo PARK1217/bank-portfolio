@@ -69,7 +69,7 @@ interface BoardListResponse {
 const QUICK_SERVICES: { href: string; icon: string; label: string; desc: string }[] = [
   { href: "/products", icon: "💰", label: "상품 카탈로그", desc: "예금·적금·대출" },
   { href: "/loans/1/precheck", icon: "🏦", label: "대출 한도 조회", desc: "신용조회 없이 시뮬레이션" },
-  { href: "/chatbot", icon: "💬", label: "상담 챗봇", desc: "24시간 RAG 응답" },
+  { href: "/chatbot", icon: "💬", label: "상담 챗봇", desc: "약관·FAQ 근거 24시간 답변" },
   { href: "/terms", icon: "📄", label: "약관·정책", desc: "전체 약관 열람" },
 ];
 
@@ -129,7 +129,7 @@ export default function Page() {
         <div className="mt-6 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
           <span>⚡ 당행 이체 즉시 처리 (&lt; 100ms)</span>
           <span>🛡️ FDS 이상거래 자동 탐지</span>
-          <span>🤖 챗봇 3-tier RAG (약관 출처 인용)</span>
+          <span>🤖 AI 챗봇 (약관 출처 인용)</span>
         </div>
       </section>
 
@@ -262,7 +262,7 @@ export default function Page() {
             <CardTitle className="text-sm text-muted-foreground">상담 챗봇</CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-sm">
-            <div className="font-medium">3-tier RAG · 24시간</div>
+            <div className="font-medium">AI 상담 · 24시간</div>
             <Link href="/chatbot" className="text-xs text-primary hover:underline">
               상담 시작 →
             </Link>
