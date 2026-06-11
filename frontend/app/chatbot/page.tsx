@@ -76,7 +76,7 @@ interface ChatHistoryEntry {
 
 const TIER_BADGE: Record<string, { label: string; color: string }> = {
   KEYWORD: { label: "키워드", color: "bg-muted text-muted-foreground" },
-  FAQ: { label: "자주 묻는 질문", color: "bg-success/15 text-success" },
+  FAQ: { label: "FAQ", color: "bg-success/15 text-success" },
   VECTOR: { label: "약관 검색", color: "bg-primary/15 text-primary" },
 };
 
@@ -85,7 +85,7 @@ const TIER_BADGE: Record<string, { label: string; color: string }> = {
 // 와 대략 매칭. 마지막 메시지는 작업이 길어져도 그대로 머무름.
 const CHATBOT_LOADING_MESSAGES = [
   "질문 이해 중…",
-  "자주 묻는 질문과 약관 찾는 중…",
+  "관련 FAQ 와 약관 찾는 중…",
   "찾은 내용 비교·정렬하고 있어요",
   "이건 좀 깊게 들어가야 할 것 같네요",
   "답변 정리하는 중…",
@@ -318,7 +318,7 @@ function ChatScreen() {
         </div>
         <div className="flex items-center gap-2 text-xs">
           <Link href="/chatbot/faq" className="text-primary hover:underline">
-            자주 묻는 질문
+            FAQ
           </Link>
           <Link href="/chatbot/terms-search" className="text-primary hover:underline">
             약관 검색
@@ -852,7 +852,7 @@ function AssistantMeta({
               >
                 <div className="flex items-center justify-between text-[11px]">
                   <span className="font-medium">
-                    {s.doc_type === "TERMS" ? "약관" : "자주 묻는 질문"} · {s.title}
+                    {s.doc_type === "TERMS" ? "약관" : "FAQ"} · {s.title}
                     {s.clause ? ` · ${s.clause}` : ""}
                   </span>
                   {s.score != null ? (
