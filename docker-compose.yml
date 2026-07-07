@@ -171,6 +171,29 @@ services:
       kafka:
         condition: service_healthy
 
+  frontend-admin:
+    # 관리자 프론트 — frontend 와 동일한 Next.js dev 구성, 포트만 5001.
+    # rewrites(/api → 호스트 백엔드 8001)로 same-origin 프록시, 백엔드 비공개.
+    build:
+      context: ./frontend-admin
+      dockerfile: Dockerfile
+    container_name: bank-portfolio-frontend-admin
+    restart: unless-stopped
+    environment:
+      TZ: Asia/Seoul
+      WATCHPACK_POLLING: "true"
+      CHOKIDAR_USEPOLLING: "true"
+    ports:
+      - "5001:5001"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend-admin/app:/app/app
+      - ./frontend-admin/components:/app/components
+      - ./frontend-admin/lib:/app/lib
+      - /app/node_modules
+      - /app/.next
+
 volumes:
   postgres_data:
   kafka_data:
