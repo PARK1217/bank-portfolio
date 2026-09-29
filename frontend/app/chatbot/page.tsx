@@ -618,6 +618,8 @@ function MessageBubble({
   const isDisambiguate = msg.intent === "DISAMBIGUATE";
   const isRecommend = msg.intent === "RECOMMEND";
   const isRefusal = msg.intent === "REFUSAL";
+  // SAFETY = 부정거래·사고 신고 확정 응답 (긴급 연락처·신고 버튼 이미 포함) → 핸드오프 카드 중복 숨김
+  const isSafety = msg.intent === "SAFETY";
   // 상담원 연결 카드 노출 트리거:
   //   - confidence=LOW: 백엔드가 명시적으로 정보 부족 라벨
   //   - rag_tier_cd=null: 어떤 RAG 단계에도 매칭 안 된 fallback 답변
@@ -635,6 +637,7 @@ function MessageBubble({
     !isDisambiguate &&
     !isRecommend &&
     !isRefusal &&
+    !isSafety &&
     (msg.confidence === "LOW" ||
       msg.rag_tier_cd === null ||
       msg.sources.length === 0 ||
@@ -729,23 +732,32 @@ function ChatActions({
     <div className="space-y-1 px-1 pt-1">
       <p className="text-[11px] text-muted-foreground">바로가기</p>
       <div className="flex flex-wrap gap-1.5">
-        {items.map((a) => (
-          <Link
-            key={`${a.href}::${a.label}`}
-            href={a.href}
-            aria-disabled={disabled}
-            className={cn(
-              "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
-              a.kind === "primary"
-                ? "border-primary/40 bg-primary text-primary-foreground hover:bg-primary/90"
-                : "border-border bg-background text-foreground/85 hover:bg-accent",
-              disabled && "pointer-events-none opacity-50",
-            )}
-          >
-            {a.label}
-            <span aria-hidden="true">→</span>
-          </Link>
-        ))}
+        {items.map((a) => {
+          // tel:/mailto:/외부 URL 은 Next Link 대신 순수 <a> 로 (전화·메일 프로토콜 정상 동작).
+          const external = /^(tel:|mailto:|https?:)/.test(a.href);
+          const cls = cn(
+            "inline-flex items-center gap-1 rounded-full border px-3 py-1.5 text-[11px] font-medium transition-colors",
+            a.kind === "primary"
+              ? "border-primary/40 bg-primary text-primary-foreground hover:bg-primary/90"
+              : "border-border bg-background text-foreground/85 hover:bg-accent",
+            disabled && "pointer-events-none opacity-50",
+          );
+          const inner = (
+            <>
+              {a.label}
+              <span aria-hidden="true">→</span>
+            </>
+          );
+          return external ? (
+            <a key={`${a.href}::${a.label}`} href={a.href} aria-disabled={disabled} className={cls}>
+              {inner}
+            </a>
+          ) : (
+            <Link key={`${a.href}::${a.label}`} href={a.href} aria-disabled={disabled} className={cls}>
+              {inner}
+            </Link>
+          );
+        })}
       </div>
     </div>
   );

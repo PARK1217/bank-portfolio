@@ -251,9 +251,14 @@ export default function Page() {
             <CardTitle className="text-sm text-muted-foreground">사고·분실 신고</CardTitle>
           </CardHeader>
           <CardContent className="pt-0 text-sm">
-            <div className="font-medium">24시간 접수</div>
-            <Link href="/login" className="text-xs text-primary hover:underline">
-              로그인 후 신고 →
+            <a href="tel:1588-0098" className="num-tabular text-xl font-bold hover:underline">
+              1588-0098
+            </a>
+            <div className="text-[11px] text-muted-foreground">
+              24시간 · 보이스피싱 지급정지 국번없이 1332
+            </div>
+            <Link href="/complaints/new" className="text-xs text-primary hover:underline">
+              온라인 신고 접수 →
             </Link>
           </CardContent>
         </Card>

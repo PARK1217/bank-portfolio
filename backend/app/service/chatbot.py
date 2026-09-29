@@ -38,6 +38,7 @@ from .chatbot_authz_guard import detect_authz_violation
 from .chatbot_offscope_guard import detect_offscope
 from .chatbot_query_rewrite import normalize_query
 from .chatbot_cache import get_cached, put_cached
+from .chatbot_fraud_guard import detect_fraud_report
 from .chatbot_menu_disambiguation import detect_menu_disambiguation
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_product_recommender import (
@@ -536,6 +537,36 @@ async def chat_send(
             # 프론트 needsHandoff 가드 — sources 비어있고 약관 미인용이라도 핸드오프
             # 카드 안 띄움 (의도적 동적 응답).
             "intent": "RECOMMEND",
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
+    # 부정거래·사고 신고 가드 — '내가 안 한 이체/모르는 출금', 보이스피싱·명의도용 등은
+    # RAG 대신 정확한 긴급 연락처(1588-0098·1332·112) + 신고 이동 버튼을 확정 응답으로.
+    # 메뉴 되묻기보다 먼저 실행해 '안 한 이체'가 이체 메뉴로 새는 것을 막는다.
+    fraud = detect_fraud_report(message) if audience != "ADMIN" else None
+    if fraud:
+        reply = fraud["answer"]
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, 'KEYWORD', NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, reply, f"CUSTOMER:{customer_no}",
+            )
+        log.info("chatbot_fraud_report_guard", session_id=session_id)
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": reply,
+            "rag_tier_cd": "KEYWORD",
+            "sources": [],
+            "actions": fraud["actions"],
+            "confidence": "HIGH",
+            "follow_up_questions": [],
+            "intent": "SAFETY",  # 프론트: 핸드오프 카드 숨김(이미 긴급 연락처 안내)
             "created_at": asst_row["CREATED_AT"],
         }
         return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
