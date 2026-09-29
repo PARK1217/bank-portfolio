@@ -38,6 +38,7 @@ from .chatbot_authz_guard import detect_authz_violation
 from .chatbot_offscope_guard import detect_offscope
 from .chatbot_query_rewrite import normalize_query
 from .chatbot_cache import get_cached, put_cached
+from .chatbot_menu_disambiguation import detect_menu_disambiguation
 from .chatbot_multi_topic import build_multi_topic_reply, detect_multi_topic
 from .chatbot_product_recommender import (
     build_recommendation,
@@ -535,6 +536,35 @@ async def chat_send(
             # 프론트 needsHandoff 가드 — sources 비어있고 약관 미인용이라도 핸드오프
             # 카드 안 띄움 (의도적 동적 응답).
             "intent": "RECOMMEND",
+            "created_at": asst_row["CREATED_AT"],
+        }
+        return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
+
+    # 실행 메뉴 되묻기 가드 — '이체 어디서' 처럼 갈래 미특정 요청이면 RAG 로 직행(자동이체 등)
+    # 하지 않고 즉시/자동/예약 선택지를 되묻는다. 특정 갈래 명시·비이동 문맥은 통과.
+    menu_disambig = detect_menu_disambiguation(message) if audience != "ADMIN" else None
+    if menu_disambig:
+        reply = menu_disambig["answer"]
+        async with pool.acquire() as conn:
+            asst_row = await conn.fetchrow(
+                'INSERT INTO public."AI_CHATBOT_MESSAGE" '
+                '  ("SESSION_ID", "ROLE_CD", "CONTENT", "RAG_TIER_CD", '
+                '   "RAG_SOURCE_IDS", "LLM_CALL_ID", "CREATED_BY", "DELETE_YN") '
+                "VALUES ($1, 'ASSISTANT', $2, NULL, NULL, NULL, $3, 'N') "
+                'RETURNING "MESSAGE_ID", "CREATED_AT"',
+                session_id, reply, f"CUSTOMER:{customer_no}",
+            )
+        log.info("chatbot_menu_disambiguate", session_id=session_id)
+        assistant_msg = {
+            "message_id": int(asst_row["MESSAGE_ID"]),
+            "role_cd": "ASSISTANT",
+            "content": reply,
+            "rag_tier_cd": None,
+            "sources": [],
+            "actions": menu_disambig["actions"],
+            "confidence": "HIGH",
+            "follow_up_questions": [],
+            "intent": "DISAMBIGUATE",  # 프론트: 핸드오프·피드백 숨김, actions 는 이동 버튼으로 렌더
             "created_at": asst_row["CREATED_AT"],
         }
         return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
