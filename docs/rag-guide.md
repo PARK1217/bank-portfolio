@@ -874,7 +874,7 @@ golden set 을 전체 파이프라인에 흘려 RAGAS 4지표 평균. 프롬프�
 
 > "단순히 임베딩·검색만 붙인 게 아니라, **검색 확신도에 따라 KEYWORD/FAQ/VECTOR 3-tier 로 라우팅**해서 확실하면 원문 직답(LLM 0콜·환각 0), 애매하면 LLM 합성으로 비용·속도·정확도를 동시에 잡았다. 한국어 약관 도메인이라 **로컬 ko-sroberta 임베딩 + pgvector** 로 데이터 외부유출 없이 RBAC 권한필터를 SQL 한 쿼리에 통합했다. 품질은 **RAGAS 4지표**로 측정하되 context precision/recall 이 낮으면 검색, faithfulness 가 낮으면 생성으로 분리 진단하고, **golden set 102개로 검색 변경마다 Hit@5 를 측정**해 규칙 정규화는 0.880→0.891 로 채택하고, 하이브리드(RRF)는 0.804 로 떨어져 기각한 과정을 실험 노트로 남겼다. Phoenix 로 전 과정을 trace 한다."
 
-이 한 줄을 **진짜로** 말할 수 있게 만드는 게 다음 작업 목표. (지금은 앞부분만 사실, 뒷부분 숫자는 P0~P1 하고 나면 채워짐)
+위 한 줄의 수치는 [`rag-lab.md`](./rag-lab.md) 실험 기록(실험 1~6)과 일치한다.
 
 ---
 
@@ -919,5 +919,3 @@ golden set 을 전체 파이프라인에 흘려 RAGAS 4지표 평균. 프롬프�
 | **Phoenix (Arize)** | RAG/LLM trace 시각화 툴. OpenInference 컨벤션 |
 | **AUDIENCE_CD** | USER/ADMIN/BOTH. RBAC 검색 필터 (직원/고객 권한 분리) |
 | **정규화 (normalize)** | 벡터 길이를 1로 맞춤. 코사인 거리 계산을 단순화 |
-</content>
-</invoke>
