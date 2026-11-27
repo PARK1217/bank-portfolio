@@ -75,16 +75,10 @@ def _aud_filter(audience: str) -> list[str]:
 
 
 async def retrieve(conn, qvec: str, audience: str, limit: int = 5):
-    return await conn.fetch(
-        'SELECT "FAQ_ID","CATEGORY","QUESTION","AUDIENCE_CD","SOURCE_TAG", '
-        '("EMBEDDING" <=> $1::vector) - '
-        "(CASE WHEN \"SOURCE_TAG\"='SYNTH_SOP' THEN 0.15 ELSE 0.0 END) AS distance "
-        'FROM public."AI_FAQ" '
-        "WHERE \"STATUS_CD\"='ACTIVE' AND (\"DELETE_YN\" IS NULL OR \"DELETE_YN\"='N') "
-        'AND "AUDIENCE_CD" = ANY($2::text[]) '
-        f"ORDER BY distance LIMIT {int(limit)}",
-        qvec, _aud_filter(audience),
-    )
+    # 챗봇 faq_agent 의 search_knowledge 도구(PgVectorFaqRetriever)와 같은 SQL 을 쓴다.
+    from app.agents.retriever import SEARCH_SQL
+
+    return await conn.fetch(SEARCH_SQL.format(k=int(limit)), qvec, _aud_filter(audience))
 
 
 def row_matches(row, gold_ref: list[str], qmap: dict[int, str], tmap: dict[str, str]) -> bool:

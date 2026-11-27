@@ -116,9 +116,29 @@ async def generate_draft(
     questions: list[str],
     audience_cd: str,
 ) -> dict | None:
-    """LLM 호출로 FAQ 초안 한 건 생성. 실패하면 None."""
+    """LLM 호출로 FAQ 초안 한 건 생성. 실패하면 None.
+
+    FAQ 초안 에이전트(faq_draft_agent) — 노드 1개 그래프로 실행하고 실행 기록을 남긴다(entry=admin).
+    저장(create_draft)·승인·반려는 이 밖의 정해진 코드와 사람이 한다.
+    """
     if not questions:
         return None
+    from ..agents.graph import run_single
+
+    return await run_single(
+        entry="admin", agent_id="faq_draft_agent",
+        fn=lambda _inp: _generate_draft(questions=questions, audience_cd=audience_cd),
+        inputs={"summary": f"FAQ 초안 — 질문 {len(questions)}건: {questions[0]}"},
+        outcome_of=lambda r: ("ok", "draft") if r else ("error", "draft_failed"),
+        audience=(audience_cd or "USER").upper(),
+    )
+
+
+async def _generate_draft(
+    *,
+    questions: list[str],
+    audience_cd: str,
+) -> dict | None:
     aud = (audience_cd or "USER").upper()
     tone_hint = (
         "고객(USER) 안내 톤 — 친절하고 간결한 문장"

@@ -44,10 +44,14 @@ def _build_user_prompt(
     rule_features: dict[str, Any],
     ml_anomaly: float,
     personal_avg: float | None,
+    rule_descs: list[str] | None = None,
 ) -> str:
     # LLM 에는 룰 코드(R_NIGHT 등)는 노출하지 않고 사람 설명만 전달
     # — 모델이 입력을 그대로 베껴 사용자에게 'R_NIGHT 룰 발동' 같은 문구가 새는 사고 방지.
-    rule_desc = "\n".join(f"- {RULES_META.get(r, ('?', 0))[0]}" for r in fired_rules) or "- (없음)"
+    # rule_descs: 이상거래 설명 에이전트가 도구(get_rule_descriptions)로 받은 설명. 없으면 RULES_META 에서 바로.
+    if rule_descs is None:
+        rule_descs = [RULES_META.get(r, ("?", 0))[0] for r in fired_rules]
+    rule_desc = "\n".join(f"- {d}" for d in rule_descs) or "- (없음)"
     z = rule_features.get("zscore")
     avg = personal_avg or rule_features.get("avg") or 0
     body = [
@@ -79,33 +83,49 @@ async def explain(
     ml_anomaly: float,
     personal_avg: float | None = None,
 ) -> str:
-    """LLM 자연어 설명 생성. 실패 시 룰 desc 슬래시 결합으로 fallback."""
+    """LLM 자연어 설명 생성. 실패 시 룰 desc 슬래시 결합으로 fallback.
+
+    이상거래 설명 에이전트(fds_explain_agent) — 노드 1개 그래프로 실행:
+    도구 get_rule_descriptions(규칙 코드 → 사람 설명) → LLM 1회 → 실패하면 규칙 설명을 이어 붙임.
+    점수·임계값·FDS_DETECTION INSERT 는 fds_pipeline(정해진 코드)에 그대로 있다.
+    실행 기록 요약에는 고객 이름을 넣지 않는다(규칙 개수·이상 정도만).
+    """
     if not fired_rules:
         return ""
 
-    user_prompt = _build_user_prompt(
-        customer_name=customer_name,
-        tx_time=tx_time,
-        amount_krw=amount_krw,
-        counterpart_masked=counterpart_masked,
-        is_interbank=is_interbank,
-        fired_rules=fired_rules,
-        rule_features=rule_features,
-        ml_anomaly=ml_anomaly,
-        personal_avg=personal_avg,
-    )
+    from ..agents.graph import run_single
+    from ..agents.tools import call_tool
 
-    try:
-        text = await chat_completion(
-            _SYSTEM_PROMPT, user_prompt, max_tokens=320, agent_id="fds_explain_agent"
+    async def _run(_inp: dict) -> dict:
+        descs = await call_tool("fds_explain_agent", "get_rule_descriptions", {"fired_rules": list(fired_rules)})
+        user_prompt = _build_user_prompt(
+            customer_name=customer_name,
+            tx_time=tx_time,
+            amount_krw=amount_krw,
+            counterpart_masked=counterpart_masked,
+            is_interbank=is_interbank,
+            fired_rules=fired_rules,
+            rule_features=rule_features,
+            ml_anomaly=ml_anomaly,
+            personal_avg=personal_avg,
+            rule_descs=descs,
         )
-    except Exception:
-        log.exception("fds_llm_explain_failed")
-        text = None
+        try:
+            text = await chat_completion(
+                _SYSTEM_PROMPT, user_prompt, max_tokens=320, agent_id="fds_explain_agent"
+            )
+        except Exception:
+            log.exception("fds_llm_explain_failed")
+            text = None
+        if text:
+            # 응답 길이 200자 한도 (REMARK varchar(1000) 안전 마진)
+            return {"text": text.strip()[:900], "llm": True}
+        # Fallback — 룰 desc 슬래시 결합 (기존 REMARK 포맷과 호환)
+        return {"text": " / ".join(descs), "llm": False}
 
-    if text:
-        # 응답 길이 200자 한도 (REMARK varchar(1000) 안전 마진)
-        return text.strip()[:900]
-
-    # Fallback — 룰 desc 슬래시 결합 (기존 REMARK 포맷과 호환)
-    return " / ".join(RULES_META.get(r, ("?", 0))[0] for r in fired_rules)
+    out = await run_single(
+        entry="fds", agent_id="fds_explain_agent", fn=_run,
+        inputs={"summary": f"이상거래 설명 — 규칙 {len(fired_rules)}건, 이상 정도 {ml_anomaly:.2f}"},
+        outcome_of=lambda r: ("ok", "explained") if r["llm"] else ("error", "fallback_rules"),
+    )
+    return out["text"]
