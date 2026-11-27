@@ -33,7 +33,7 @@ opentelemetry-exporter-otlp-proto-http==1.27.0
 opentelemetry-instrumentation-fastapi==0.48b0
 opentelemetry-instrumentation-httpx==0.48b0
 opentelemetry-instrumentation-asyncpg==0.48b0
-openinference-semantic-conventions==0.1.12
+openinference-semantic-conventions==0.1.47  # 0.1.12 는 openinference-instrumentation-langchain 0.1.41 이 쓰는 속성이 없어 계측이 실패함
 
 # 에이전트 구조 (LangGraph + LangChain) — 안내 에이전트 → 기능 에이전트 → 도구, 실행 기록
 langgraph==1.2.24
