@@ -84,9 +84,9 @@ def models_for(agent_id: str) -> list[tuple[str, str]]:
     return [x for x in out if not (x in seen or seen.add(x))]
 
 
-def build_chat_model(provider: str, model: str, *, max_tokens: int = 512) -> BaseChatModel:
+def build_chat_model(provider: str, model: str, *, max_tokens: int = 512, timeout: float | None = None) -> BaseChatModel:
     """제공사별 LangChain 채팅 모델. 테스트·스모크 스크립트는 이 함수 하나만 바꿔 끼운다."""
-    common = {"temperature": TEMPERATURE, "max_tokens": max_tokens, "timeout": TIMEOUT_SEC, "max_retries": 0}
+    common = {"temperature": TEMPERATURE, "max_tokens": max_tokens, "timeout": timeout or TIMEOUT_SEC, "max_retries": 0}
     if provider == "groq":
         from langchain_groq import ChatGroq
 
@@ -123,7 +123,8 @@ def _text_of(msg) -> str:
     return c if isinstance(c, str) else str(c or "")
 
 
-async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int = 512) -> LLMResult | None:
+async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int = 512,
+                      timeout: float | None = None) -> LLMResult | None:
     """대체 체인을 앞에서부터 시도해 첫 성공(빈 답 아님)을 돌려준다. 모두 실패하면 None.
 
     지금 Trace 가 있으면 LLM 1회를 그 에이전트의 단계 1개로 센다(max_steps). 제공사 시도는 STEP(kind=llm) 으로 남는다.
@@ -135,7 +136,7 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
     attempts: list[dict] = []
     for provider, model in models_for(agent_id):
         cb = TraceCallbackHandler(trace, agent_id, parent) if trace is not None else None
-        chat = build_chat_model(provider, model, max_tokens=max_tokens).with_config(
+        chat = build_chat_model(provider, model, max_tokens=max_tokens, timeout=timeout).with_config(
             metadata={"agent_provider": provider, "agent_model": model, "agent_id": agent_id},
             run_name=f"{agent_id}.llm",
         )

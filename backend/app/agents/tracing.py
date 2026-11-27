@@ -54,7 +54,7 @@ async def check_schema(pool) -> bool:
         log.exception("agent_trace_schema_check_failed")
         _SCHEMA_OK = False
     if not _SCHEMA_OK:
-        log.warning("agent_trace_disabled", reason="db/30_agent_trace.sql 미적용 — 실행 기록을 남기지 않음")
+        log.error("agent_trace_disabled", reason="db/30_agent_trace.sql 미적용 — 실행 기록만 끄고 기존 기능은 그대로 동작")
     return bool(_SCHEMA_OK)
 
 

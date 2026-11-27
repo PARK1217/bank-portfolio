@@ -10,11 +10,18 @@
 --   AI_LLM_CALL_LOG.RUN_ID / STEP_ID : 기존 LLM 호출 로그를 실행 기록에 잇는다(기존 행·API 는 그대로, NULL 허용)
 --
 -- 백엔드는 시작할 때 이 테이블·컬럼이 있는지 확인하고, 없으면 실행 기록만 끈다(동작은 그대로).
--- 멱등: 문장마다 IF NOT EXISTS. 한 트랜잭션으로 묶지 않는다 — 앞 문장이 실패해도 뒤 문장이 조용히
--- 건너뛰어지지 않게(실패하면 그 문장의 오류가 그대로 보임).
--- 적용: docker exec -i <postgres> psql -U bank -d bank < db/30_agent_trace.sql
+-- 멱등: 문장마다 IF NOT EXISTS. 문장마다 짧은 트랜잭션 + SET LOCAL lock_timeout = '5s'
+--   → 운영 중 AI_LLM_CALL_LOG 에 잠금이 걸려 있으면 5초 뒤 그 문장만 실패하고(오류가 그대로 보임) 서비스를 막지 않는다.
+--   한 트랜잭션으로 묶지 않아 앞 문장 실패가 뒤 문장을 조용히 건너뛰게 하지 않는다.
+-- 주의: docker-compose 의 initdb 마운트는 "빈 볼륨으로 처음 띄울 때"만 실행된다. 이미 데이터가 있는 DB 는 직접 적용:
+--   docker exec -i bank-portfolio-postgres psql -U bank -d bank -v ON_ERROR_STOP=0 < db/30_agent_trace.sql
+--   확인: docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\d "AI_LLM_CALL_LOG"'   (RUN_ID·STEP_ID 컬럼)
+--         ... -c '\dt "AI_AGENT_*"'   (AI_AGENT_RUN·AI_AGENT_STEP)
+-- lock_timeout 으로 실패한 문장이 있으면 같은 명령을 다시 실행하면 된다(IF NOT EXISTS).
 -- ===================================================================
 
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public."AI_AGENT_RUN" (
     "RUN_ID"              uuid PRIMARY KEY,
     "PARENT_RUN_ID"       uuid,                          -- 답변 평가 run → 채팅 run
@@ -33,7 +40,10 @@ CREATE TABLE IF NOT EXISTS public."AI_AGENT_RUN" (
     "TOTAL_COST_KRW"      numeric(14, 4),                -- NULL = 단가·환율 확인 필요
     "ERROR"               text
 );
+COMMIT;
 
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE TABLE IF NOT EXISTS public."AI_AGENT_STEP" (
     "STEP_ID"         uuid PRIMARY KEY,
     "RUN_ID"          uuid NOT NULL REFERENCES public."AI_AGENT_RUN"("RUN_ID") ON DELETE CASCADE,
@@ -53,20 +63,62 @@ CREATE TABLE IF NOT EXISTS public."AI_AGENT_STEP" (
     "STARTED_AT"      timestamp without time zone NOT NULL DEFAULT now(),
     "ERROR"           text
 );
+COMMIT;
 
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_run_started ON public."AI_AGENT_RUN" ("STARTED_AT" DESC);
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_run_parent  ON public."AI_AGENT_RUN" ("PARENT_RUN_ID");
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_step_run    ON public."AI_AGENT_STEP" ("RUN_ID", "SEQ");
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 CREATE INDEX IF NOT EXISTS idx_ai_agent_step_agent  ON public."AI_AGENT_STEP" ("AGENT_ID", "STARTED_AT" DESC);
+COMMIT;
 
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 ALTER TABLE public."AI_LLM_CALL_LOG" ADD COLUMN IF NOT EXISTS "RUN_ID"  uuid;
-ALTER TABLE public."AI_LLM_CALL_LOG" ADD COLUMN IF NOT EXISTS "STEP_ID" uuid;
-CREATE INDEX IF NOT EXISTS idx_ai_llm_call_log_run ON public."AI_LLM_CALL_LOG" ("RUN_ID");
+COMMIT;
 
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+ALTER TABLE public."AI_LLM_CALL_LOG" ADD COLUMN IF NOT EXISTS "STEP_ID" uuid;
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
+CREATE INDEX IF NOT EXISTS idx_ai_llm_call_log_run ON public."AI_LLM_CALL_LOG" ("RUN_ID");
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 COMMENT ON TABLE public."AI_AGENT_RUN"  IS '에이전트 실행 기록 — 요청 1건 (entry: chat/fds/admin/eval)';
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 COMMENT ON TABLE public."AI_AGENT_STEP" IS '에이전트 실행 단계 — guard/router/agent/tool/llm/finalize';
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 COMMENT ON COLUMN public."AI_LLM_CALL_LOG"."RUN_ID"  IS 'AI_AGENT_RUN.RUN_ID (전환 전 행은 NULL)';
+COMMIT;
+
+BEGIN;
+SET LOCAL lock_timeout = '5s';
 COMMENT ON COLUMN public."AI_LLM_CALL_LOG"."STEP_ID" IS 'AI_AGENT_STEP.STEP_ID — 이 호출을 한 llm 단계';
+COMMIT;
 
 -- 확인
 SELECT table_name, count(*) AS columns

@@ -23,7 +23,9 @@ class Settings(BaseSettings):
     AGENT_MODEL_TOP: str = ""
     AGENT_CONFIG_PATH: str = ""
     AGENT_RECURSION_LIMIT: int = 25
-    ROUTER_LLM_FALLBACK: bool = True   # False 면 라우터가 규칙만 씀 (전환 전과 같은 동작)
+    # 기본 꺼짐: 운영 .env 에 값이 없어도 전환 전과 같은 동작. 평가 후 .env 에서 1 로 켬.
+    ROUTER_LLM_FALLBACK: bool = False
+    ROUTER_LLM_TIMEOUT_SEC: float = 5.0  # 켰을 때 라우터 LLM 분류에만 쓰는 짧은 타임아웃
     AGENT_TRACE_ENABLED: bool = True   # False 면 실행 기록(AI_AGENT_RUN/STEP)을 남기지 않음
     LLM_PRICE_PATH: str = ""
     USD_KRW_RATE: float | None = None  # 확인한 환율. 비우면 비용 NULL("단가 확인 필요")

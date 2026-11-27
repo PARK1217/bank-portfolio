@@ -10,7 +10,7 @@
 애매함(LLM 분류 1회)을 숫자로 정의:
   규칙 경로 점수 0(→ faq_agent) AND faq_agent 가 근거 부족으로 끝남(outcome no_match | not_found)
   AND 부분 신호 ≥ 1 (상품 종류 단어는 있는데 추천 표지 없음 / 보안 도메인 단어는 있는데 사기 정규식에 안 걸림)
-  AND audience == USER AND ROUTER_LLM_FALLBACK=1 AND LLM 키 있음
+  AND audience == USER AND ROUTER_LLM_FALLBACK=1(코드 기본 0=꺼짐) AND LLM 키 있음
   → 지금 답이 나가는 질문의 경로는 바뀌지 않고, "찾지 못했습니다"로 끝나던 질문만 다시 기회를 얻는다.
   LLM 이 faq 를 고르거나 실패·엉뚱한 답이면 원래 답 그대로.
 캐시 키(audience|정규화 질문)·FAQ 묶음 키는 규칙 그대로 — LLM 분류는 캐시(VECTOR 성공 경로) 뒤에만 일어난다.
@@ -88,5 +88,7 @@ def parse_choice(text: str | None) -> str | None:
 
 
 async def llm_route(message: str) -> str | None:
-    res = await ainvoke_llm("router", ROUTER_SYSTEM, f"[질문]\n{message}", max_tokens=64)
+    # 라우터 분류에만 짧은 타임아웃 — 늦으면 원래 답으로 끝낸다
+    res = await ainvoke_llm("router", ROUTER_SYSTEM, f"[질문]\n{message}", max_tokens=64,
+                            timeout=settings.ROUTER_LLM_TIMEOUT_SEC)
     return parse_choice(res.text if res else None)

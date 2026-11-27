@@ -55,6 +55,36 @@ def test_parse_choice():
 NO_MATCH = [row(1, "ACCOUNT", "계좌 개설", "본문", 0.75)]
 
 
+@pytest.fixture(autouse=True)
+def _router_llm_on(monkeypatch):
+    """이 파일의 그래프 테스트는 LLM 분류를 켠 상태를 기본으로 본다(코드 기본값은 꺼짐)."""
+    monkeypatch.setattr(settings, "ROUTER_LLM_FALLBACK", True)
+
+
+def test_router_llm_default_is_off(monkeypatch):
+    from app.config import Settings
+
+    monkeypatch.delenv("ROUTER_LLM_FALLBACK", raising=False)
+    assert Settings().ROUTER_LLM_FALLBACK is False  # 운영 .env 에 값이 없어도 전환 전과 같은 동작
+
+
+async def test_router_llm_uses_short_timeout(db, tokens, fake_llm, monkeypatch):
+    from app.agents import llm as agent_llm
+    from tests.fakes import make_fake_chat_model
+
+    seen = []
+
+    def _build(provider, model, **kw):
+        seen.append(kw.get("timeout"))
+        return make_fake_chat_model(fake_llm, provider, model)
+
+    monkeypatch.setattr(agent_llm, "build_chat_model", _build)
+    db.search_rows = list(NO_MATCH)
+    fake_llm.answer = "faq"
+    await _send(tokens, "정기예금 상품 종류 궁금")
+    assert seen == [settings.ROUTER_LLM_TIMEOUT_SEC] and seen[0] <= 5
+
+
 async def _send(tokens, msg, aud="USER"):
     res = await chatbot.chat_send(USER, msg, None, tokens, audience=aud)
     return res["assistant_message"]

@@ -8,7 +8,7 @@ router:
   rules_first: true
   # 규칙 순서는 전환 전 chat_send 와 같다: multi_topic → 상품 → 사기 → 이체 갈래 → FAQ
   # 애매함(LLM 분류 1회) = 규칙 경로 점수 0(FAQ 로 감) + FAQ 에이전트가 근거 부족으로 끝남(no_match·not_found)
-  #                       + 부분 신호 ≥ 1(상품 종류 단어만 / 보안 도메인 단어만) + USER + ROUTER_LLM_FALLBACK=1
+  #                       + 부분 신호 ≥ 1(상품 종류 단어만 / 보안 도메인 단어만) + USER + ROUTER_LLM_FALLBACK=1 (코드 기본 0=꺼짐, 켤 때 라우터 LLM 만 ROUTER_LLM_TIMEOUT_SEC)
   llm_when: "rule_score == 0 and faq_outcome in (no_match, not_found) and partial_signal >= 1 and audience == USER"
   llm_choices: [product, incident, faq]
   cache_key: rule_intent        # 캐시 키(audience|정규화 질문)·FAQ 묶음 키는 규칙 그대로. LLM 분류는 캐시 확인 뒤
