@@ -136,7 +136,8 @@ async def usage(days: int) -> dict:
             '  count(*) FILTER (WHERE "COST_KRW" IS NULL AND "ERROR" IS NULL) AS cost_unknown '
             'FROM public."AI_AGENT_STEP" '
             'WHERE "KIND" = \'llm\' AND "STARTED_AT" >= now() - make_interval(days => $1) '
-            'GROUP BY "AGENT_ID", "PROVIDER", "MODEL" ORDER BY in_tok + out_tok DESC',
+            'GROUP BY "AGENT_ID", "PROVIDER", "MODEL" '
+            'ORDER BY COALESCE(sum("INPUT_TOKENS"), 0) + COALESCE(sum("OUTPUT_TOKENS"), 0) DESC',
             int(days))
         runs = await conn.fetchrow(
             'SELECT count(*) AS n, COALESCE(sum("TOTAL_INPUT_TOKENS"),0) AS in_tok, '
