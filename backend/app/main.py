@@ -67,6 +67,11 @@ log = get_logger("app")
 async def lifespan(app: FastAPI):
     log.info("app_startup")
     await init_pool()
+    # 에이전트 실행 기록 테이블(db/30_agent_trace.sql) 확인 — 없으면 기록만 끄고 동작은 그대로.
+    from .agents.tracing import check_schema
+    from .db import get_pool as _get_pool
+
+    await check_schema(_get_pool())
     # 단기 토큰 저장소 — 개발 단계는 In-Memory. 운영은 RedisTokenStore 로 교체.
     app.state.token_service = TokenService(InMemoryTokenStore())
     # 챗봇 RAG 코퍼스 (FAQ + 약관) in-memory 로드 — `/app/data` 마운트 또는 docker cp 필요.

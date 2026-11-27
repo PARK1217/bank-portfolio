@@ -40,6 +40,8 @@ services:
       - ./db/26_llm_call_log_prompt_trace.sql:/docker-entrypoint-initdb.d/26_llm_call_log_prompt_trace.sql:ro
       # AI_LOAN_DECISION 에 SHAP 거절/승인 사유(REASONS_JSON) 컬럼 추가. fresh init 자동 적용.
       - ./db/29_loan_decision_reasons.sql:/docker-entrypoint-initdb.d/29_loan_decision_reasons.sql:ro
+      # 에이전트 실행 기록(AI_AGENT_RUN/STEP) + AI_LLM_CALL_LOG.RUN_ID·STEP_ID. fresh init 자동 적용.
+      - ./db/30_agent_trace.sql:/docker-entrypoint-initdb.d/30_agent_trace.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
       interval: 5s
@@ -77,6 +79,7 @@ services:
         condition: service_healthy
     volumes:
       - ./backend/app:/app/app  # 핫리로드용
+      - ./backend/config:/app/config  # 에이전트 구성(agents.yaml)·LLM 단가
       - ./data:/app/data        # RAG 코퍼스(read-only 의도) + 첨부 업로드 쓰기(/app/data/files/loan/...)
 
   frontend:

@@ -107,7 +107,7 @@ class FakeDB:
         self.followup_rows: list[dict] = []
         self.messages: list[tuple] = []
         self.llm_logs: list[tuple] = []
-        self.schema_ok = True
+        self.schema_ok = 3  # information_schema 확인: 테이블·컬럼 3개 모두 있음
 
     def sql_seen(self, needle: str) -> bool:
         return any(needle in c[1] for c in self.calls if isinstance(c[1], str))
@@ -123,11 +123,15 @@ def db(monkeypatch):
     import app.db as appdb
     from app.service import chatbot, chatbot_cache
 
+    from app.agents import tracing
+
     fdb = FakeDB()
     monkeypatch.setattr(appdb, "pool", FakePool(fdb))
     monkeypatch.setattr(chatbot, "_EMBED_MODEL", _FakeEmbed())
     chatbot_cache.clear_cache()
+    tracing.set_schema_ok(True)  # 실행 기록도 가짜 DB 에 쓴다
     yield fdb
+    tracing.set_schema_ok(None)
     chatbot_cache.clear_cache()
 
 
