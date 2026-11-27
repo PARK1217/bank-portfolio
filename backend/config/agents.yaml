@@ -1,0 +1,132 @@
+# 다온뱅크 에이전트 구성. 코드(app/agents/config.py)가 이 파일을 읽어 도구 목록·한도·모델 수준을 정한다.
+# 모델 이름은 .env 의 AGENT_MODEL_{FAST|BALANCED|TOP} (비면 제공사 기본값, app/agents/llm.py DEFAULT_MODELS).
+
+router:
+  id: router
+  name: 안내 에이전트
+  model_level: fast
+  rules_first: true
+  # 규칙 순서는 전환 전 chat_send 와 같다: multi_topic → 상품 → 사기 → 이체 갈래 → FAQ
+  # 애매함(LLM 분류 1회) = 규칙 경로 점수 0(FAQ 로 감) + FAQ 에이전트가 근거 부족으로 끝남(no_match·not_found)
+  #                       + 부분 신호 ≥ 1(상품 종류 단어만 / 보안 도메인 단어만) + USER + ROUTER_LLM_FALLBACK=1
+  llm_when: "rule_score == 0 and faq_outcome in (no_match, not_found) and partial_signal >= 1 and audience == USER"
+  llm_choices: [product, incident, faq]
+  cache_key: rule_intent        # 캐시 키(audience|정규화 질문)·FAQ 묶음 키는 규칙 그대로. LLM 분류는 캐시 확인 뒤
+  pre_guards:                   # 라우터 앞단에 그대로 두는 기존 가드
+    - _early_reply
+    - chatbot_authz_guard
+    - chatbot_offscope_guard
+  routes:
+    multi_topic: clarify
+    product: product_agent
+    incident: incident_agent
+    menu: clarify
+    faq: faq_agent
+  on_unclear: disambiguate
+  max_steps: 1
+
+agents:
+  - id: faq_agent
+    name: 약관·FAQ·SOP 상담 에이전트
+    role: 약관·FAQ·직원 SOP 를 근거로 답하고 출처를 붙인다. KEYWORD/FAQ 단계는 FAQ 본문 그대로, VECTOR 단계만 LLM 이 합성한다.
+    model_level: balanced
+    mode: fixed_tools
+    tools: [rewrite_query, search_knowledge, suggest_actions, get_follow_ups]
+    stop_when: 근거가 있는 답을 만들었을 때. 근거 점수(1-거리)가 0.30 미만이면 상담원 연결 안내로 끝낸다. LLM 이 실패하면 약관 제목 안내로 끝낸다.
+    min_evidence_score: 0.30
+    max_steps: 5
+    handoff_to: [human]
+
+  - id: product_agent
+    name: 상품 추천 에이전트
+    role: 종류별 판매 중 상품 목록과 상세 링크를 정해진 문구로 안내한다. 가입은 하지 않는다.
+    model_level: none
+    mode: fixed_tools
+    tools: [list_products]
+    stop_when: 상품 목록 안내(없으면 상담원·영업점 안내)를 만들었을 때
+    max_steps: 1
+
+  - id: incident_agent
+    name: 사기·사고 신고 에이전트
+    role: 정해진 긴급 연락처(1588-0098·1332·112) 안내와 신고 이동 버튼을 보여 준다. 문구를 LLM 이 바꾸지 않는다.
+    model_level: none
+    mode: fixed_tools
+    tools: [get_safety_script]
+    stop_when: 안내와 전화·신고 연결 버튼을 만들었을 때
+    max_steps: 1
+    handoff_to: [human]
+
+  - id: fds_explain_agent
+    name: 이상거래 설명 에이전트
+    role: FDS 규칙 결과와 이상 점수를 받아 고객이 이해할 수 있는 3~4문장으로 설명한다. 내부 코드·점수 용어는 쓰지 않는다.
+    model_level: fast
+    mode: fixed_tools
+    tools: [get_rule_descriptions]
+    stop_when: 설명 1개. LLM 이 실패하면 규칙 설명을 이어 붙여 끝낸다.
+    max_steps: 2
+
+  - id: faq_draft_agent
+    name: FAQ 초안 에이전트
+    role: KNOWLEDGE_GAP 질문 묶음으로 FAQ 초안 1건(JSON)을 쓴다. 저장·승인·반려는 사람이 한다.
+    model_level: balanced
+    mode: fixed_tools
+    tools: []
+    stop_when: 형식이 맞는 JSON 1건 또는 실패(None)
+    max_steps: 1
+
+  - id: answer_eval_agent
+    name: 답변 평가 에이전트
+    role: 답변 뒤 비동기로 faithfulness·answer_relevancy·context_precision·context_recall 을 0~1 로 채점한다.
+    model_level: balanced
+    mode: fixed_tools
+    tools: []
+    stop_when: 4개 점수(실패한 것은 None)
+    max_steps: 4
+
+  - id: query_rewrite
+    name: 질문 다시 쓰기(LLM)
+    role: 평가 스크립트에서만 쓰는 LLM 질의 재작성. 챗봇 흐름에는 쓰지 않는다(실험 4 에서 기각).
+    model_level: fast
+    mode: fixed_tools
+    tools: []
+    stop_when: 한 줄 질의
+    max_steps: 1
+
+reviewer:
+  enabled: false   # 임계값 거절·근거 범위 제한 + 비동기 답변 평가 에이전트가 이미 있음
+
+# 어떤 에이전트 도구 목록에도 들어가면 안 되는 함수 (tests/test_agent_tools_guard.py 가 검사)
+forbidden_tools:
+  - execute_transfer
+  - handle_settlement_requested
+  - handle_settlement_completed
+  - publish_settlement_request
+  - publish_settlement_query
+  - inprocess_settle
+  - handle_external_bank_settlement
+  - create_auto_transfer
+  - create_scheduled
+  - patch_status
+  - tick_once
+  - apply_loan
+  - sign_contract
+  - execute_loan
+  - predict_and_persist
+  - human_review
+  - open_installment
+  - apply_for_change
+  - cancel_pending
+  - sweep_due
+  - change_account_status
+  - reset_pwd_error
+  - force_change_limit
+  - change_customer_status
+  - change_customer_grade
+  - create_draft
+  - approve_draft
+  - reject_draft
+  - submit_feedback_db
+  - insert_notification
+  - issue
+  - put_cached
+  - clear_cache

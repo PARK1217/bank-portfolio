@@ -1,3 +1,4 @@
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -15,7 +16,27 @@ class Settings(BaseSettings):
     MISTRAL_API_KEY: str = ""
     HUGGINGFACE_API_KEY: str = ""
 
+    # 에이전트 구조 (config/agents.yaml 과 함께 읽음). 제공사 순서는 위 LLM_PROVIDER 를 그대로 씀.
+    # 수준별 모델: "제공사:모델,제공사:모델" 목록. 제공사 없이 이름만 쓰면 체인의 모든 제공사에 같은 이름. 비면 제공사 기본값.
+    AGENT_MODEL_FAST: str = ""
+    AGENT_MODEL_BALANCED: str = ""
+    AGENT_MODEL_TOP: str = ""
+    AGENT_CONFIG_PATH: str = ""
+    AGENT_RECURSION_LIMIT: int = 25
+    ROUTER_LLM_FALLBACK: bool = True   # False 면 라우터가 규칙만 씀 (전환 전과 같은 동작)
+    AGENT_TRACE_ENABLED: bool = True   # False 면 실행 기록(AI_AGENT_RUN/STEP)을 남기지 않음
+    LLM_PRICE_PATH: str = ""
+    USD_KRW_RATE: float | None = None  # 확인한 환율. 비우면 비용 NULL("단가 확인 필요")
+
     model_config = SettingsConfigDict(env_file=".env", case_sensitive=True)
+
+    @field_validator("USD_KRW_RATE", mode="before")
+    @classmethod
+    def _empty_rate_is_none(cls, v):
+        # .env.example 의 빈 값(USD_KRW_RATE=)을 그대로 복사해도 숫자 변환 오류가 나지 않게.
+        if v is None or (isinstance(v, str) and not v.strip()):
+            return None
+        return v
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -34,3 +34,12 @@ opentelemetry-instrumentation-fastapi==0.48b0
 opentelemetry-instrumentation-httpx==0.48b0
 opentelemetry-instrumentation-asyncpg==0.48b0
 openinference-semantic-conventions==0.1.12
+
+# 에이전트 구조 (LangGraph + LangChain) — 안내 에이전트 → 기능 에이전트 → 도구, 실행 기록
+langgraph==1.2.24
+langchain-core==1.8.5
+langchain-groq==1.2.1
+langchain-mistralai==1.2.0
+langchain-openai==1.8.5
+openinference-instrumentation-langchain==0.1.41
+PyYAML==6.0.3

@@ -61,7 +61,7 @@ async def llm_rewrite_query(message: str) -> str:
     try:
         from .llm import chat_completion
 
-        out = await chat_completion(_REWRITE_SYSTEM, base, max_tokens=64)
+        out = await chat_completion(_REWRITE_SYSTEM, base, max_tokens=64, agent_id="query_rewrite")
         if out:
             line = out.strip().splitlines()[0].strip().strip('"').strip()
             # LLM 이 너무 짧게/길게 내거나 빈 줄이면 규칙 정제본 사용

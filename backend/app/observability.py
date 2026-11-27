@@ -10,9 +10,9 @@ register/exporter 초기화가 조용히 실패하도록 try/except 로 감싼�
   3. asyncpg — DB 쿼리 자동 span (SQL statement attr)
   4. Phoenix register() — OTLP 글로벌 TracerProvider
 
+  5. LangChain/LangGraph — openinference-instrumentation-langchain (그래프·리트리버·도구·LLM span, 토큰)
+
 수동 계측 (각 모듈에서 `get_tracer()` 로 가져와 직접 span 생성)
-  - service/llm.py: LLM 호출에 OpenInference 의미 속성 부여
-  - service/chatbot.py: RAG 흐름(retrieve / generate) 부모-자식 span
   - service/kafka.py: 메시지 publish span
 
 Phoenix UI: `http://localhost:6006` 에서 trace 확인.
@@ -76,6 +76,13 @@ def init_tracing(app: FastAPI) -> bool:
             AsyncPGInstrumentor().instrument()
         except Exception as e:  # pragma: no cover
             log.warning("phoenix_asyncpg_instr_failed", error=str(e))
+        # LangChain/LangGraph 자동 계측 — 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·채팅 모델(LLM)
+        # span 과 토큰 수를 OpenInference 형식으로 남긴다. 전환 전의 수동 LLM/RETRIEVER span 을 대신한다.
+        try:
+            from openinference.instrumentation.langchain import LangChainInstrumentor
+            LangChainInstrumentor().instrument()
+        except Exception as e:  # pragma: no cover
+            log.warning("phoenix_langchain_instr_failed", error=str(e))
         _initialized = True
         log.info("phoenix_initialized", project=project, endpoint=endpoint)
         return True

@@ -15,7 +15,6 @@ from app.service.chatbot_authz_guard import ADMIN_REFUSAL, USER_REFUSAL
 from app.service.chatbot_offscope_guard import USER_REFUSAL as OFFSCOPE_REFUSAL
 from tests.conftest import row
 
-pytestmark = pytest.mark.asyncio
 
 USER = 999999
 ADMIN = 990001

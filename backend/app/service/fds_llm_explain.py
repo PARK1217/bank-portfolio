@@ -96,7 +96,9 @@ async def explain(
     )
 
     try:
-        text = await chat_completion(_SYSTEM_PROMPT, user_prompt, max_tokens=320)
+        text = await chat_completion(
+            _SYSTEM_PROMPT, user_prompt, max_tokens=320, agent_id="fds_explain_agent"
+        )
     except Exception:
         log.exception("fds_llm_explain_failed")
         text = None

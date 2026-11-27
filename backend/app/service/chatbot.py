@@ -48,7 +48,7 @@ from .chatbot_product_recommender import (
 )
 from .chatbot_prompts import build_system_prompt
 from .chatbot_suggestions import follow_up_questions
-from .llm import chat_completion as _llm_chat_completion
+from ..agents.llm import ainvoke_llm
 from .token import ResourceType, TokenService
 
 _tracer = get_tracer("banking.chatbot")
@@ -815,17 +815,20 @@ async def chat_send(
                 system_prompt = build_system_prompt(audience, top_dist)
                 user_prompt = f"질문: {message}\n\n참고 약관:\n{context}"
                 t_llm_start = time.perf_counter()
-                llm_answer = await _llm_chat_completion(
-                    system_prompt, user_prompt, max_tokens=400
-                )
+                llm_res = await ainvoke_llm("faq_agent", system_prompt, user_prompt, max_tokens=400)
+                llm_answer = llm_res.text if llm_res else None
                 llm_latency_ms = int((time.perf_counter() - t_llm_start) * 1000)
                 if llm_answer:
                     import uuid
 
-                    from .llm import get_last_usage
                     from . import kafka as kafka_svc
 
-                    usage_meta = get_last_usage()
+                    # usage 는 이 호출의 응답 값 그대로 (전역 _LAST_USAGE 를 쓰지 않음)
+                    usage_meta = {
+                        "model_name": llm_res.model,
+                        "prompt_tokens": llm_res.prompt_tokens,
+                        "completion_tokens": llm_res.completion_tokens,
+                    }
                     if usage_meta:
                         llm_trace_id = uuid.uuid4().hex
                         retrieved_ctx_json = _retrieved_context_json(top_term_rows)

@@ -131,7 +131,9 @@ async def generate_draft(
         "questions": questions[:20],
     }
     user_prompt = json.dumps(payload, ensure_ascii=False)
-    raw = await chat_completion(_DRAFT_SYSTEM, user_prompt, max_tokens=900)
+    raw = await chat_completion(
+        _DRAFT_SYSTEM, user_prompt, max_tokens=900, agent_id="faq_draft_agent"
+    )
     if not raw:
         log.warning("faq_draft_llm_empty", n=len(questions))
         return None

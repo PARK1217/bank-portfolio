@@ -23,6 +23,8 @@ RUN pip install --no-cache-dir \
 
 # 앱 코드 (volume으로 마운트되지만 빌드 시점에도 복사)
 COPY app/ ./app/
+# 에이전트 구성(agents.yaml)·LLM 단가(llm_prices.yaml)
+COPY config/ ./config/
 
 EXPOSE 8000
 

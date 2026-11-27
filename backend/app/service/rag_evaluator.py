@@ -40,7 +40,8 @@ async def _score_one(
     user = json.dumps(payload, ensure_ascii=False)
     try:
         raw = await chat_completion(
-            _RUBRIC_SYSTEM + "\n\n" + system_rule, user, max_tokens=64
+            _RUBRIC_SYSTEM + "\n\n" + system_rule, user, max_tokens=64,
+            agent_id="answer_eval_agent",
         )
         if not raw:
             return None
