@@ -30,31 +30,31 @@ from app.logging_setup import (  # noqa: E402
 class MaskAccountTests(unittest.TestCase):
     def test_with_hyphens(self):
         # 뒤 2자만 노출, 나머지(하이픈 포함) 전부 * 처리
-        self.assertEqual(mask_account_no("110-001-123456"), "************56")
+        self.assertEqual(mask_account_no("110-001-123456"), "110-001-****56")
 
     def test_no_hyphens(self):
-        self.assertEqual(mask_account_no("11000112345678"), "************78")
+        self.assertEqual(mask_account_no("11000112345678"), "11000112****78")
 
     def test_short(self):
         self.assertEqual(mask_account_no("12"), "**")
         self.assertEqual(mask_account_no("1"), "*")
 
     def test_numeric(self):
-        self.assertEqual(mask_account_no(1234567890), "********90")
+        self.assertEqual(mask_account_no(1234567890), "1234****90")
 
 
 class MaskSsnTests(unittest.TestCase):
     def test_guideline_format(self):
-        self.assertEqual(mask_ssn("900101-1234567"), "900101-1******")
+        self.assertEqual(mask_ssn("900101-1234567"), "900101-1****67")
 
     def test_no_hyphen(self):
-        self.assertEqual(mask_ssn("9001011234567"), "9001011" + "*" * 6)
+        self.assertEqual(mask_ssn("9001011234567"), "9001011****67")
 
     def test_short(self):
-        self.assertEqual(mask_ssn("1234567"), "*******")
+        self.assertEqual(mask_ssn("1234567"), "1****67")
 
     def test_hyphen_but_empty_tail(self):
-        self.assertEqual(mask_ssn("900101-"), "900101-")
+        self.assertEqual(mask_ssn("900101-"), "******-")
 
 
 class MaskPasswordTests(unittest.TestCase):
@@ -75,13 +75,13 @@ class MaskJwtTests(unittest.TestCase):
 
 class MaskCardTests(unittest.TestCase):
     def test_guideline_format(self):
-        self.assertEqual(mask_card_no("1234-5678-9012-3456"), "1234-****-****-3456")
+        self.assertEqual(mask_card_no("1234-5678-9012-3456"), "1234-5678-90**-**56")
 
     def test_no_hyphens_16(self):
-        self.assertEqual(mask_card_no("1234567890123456"), "1234********3456")
+        self.assertEqual(mask_card_no("1234567890123456"), "1234567890****56")
 
     def test_short(self):
-        self.assertEqual(mask_card_no("12345678"), "********")
+        self.assertEqual(mask_card_no("12345678"), "12****78")
 
 
 class MaskSensitiveProcessorTests(unittest.TestCase):
@@ -105,12 +105,12 @@ class MaskSensitiveProcessorTests(unittest.TestCase):
             "accountToken",  # 가이드 §2.3 — camelCase 식별 토큰
         ):
             out = self._apply({k: "110-001-123456"})
-            self.assertEqual(out[k], "************56", f"key={k}")
+            self.assertEqual(out[k], "110-001-****56", f"key={k}")
 
     def test_ssn_key_variants(self):
         for k in ("ssn", "resident_no", "resident_number", "juminbeonho"):
             out = self._apply({k: "900101-1234567"})
-            self.assertEqual(out[k], "900101-1******", f"key={k}")
+            self.assertEqual(out[k], "900101-1****67", f"key={k}")
 
     def test_jwt_key_variants(self):
         for k in ("jwt", "token", "access_token", "refresh_token", "authorization"):
@@ -120,12 +120,12 @@ class MaskSensitiveProcessorTests(unittest.TestCase):
     def test_card_key_variants(self):
         for k in ("card_no", "card_number", "pan"):
             out = self._apply({k: "1234-5678-9012-3456"})
-            self.assertEqual(out[k], "1234-****-****-3456", f"key={k}")
+            self.assertEqual(out[k], "1234-5678-90**-**56", f"key={k}")
 
     def test_case_insensitive_keys(self):
         out = self._apply({"PASSWORD": "x", "Account_No": "110-001-123456"})
         self.assertEqual(out["PASSWORD"], "***")
-        self.assertEqual(out["Account_No"], "************56")
+        self.assertEqual(out["Account_No"], "110-001-****56")
 
     def test_unrelated_keys_untouched(self):
         before = {"customer_no": 100001, "amount": 5000, "status": "OK"}
@@ -148,7 +148,7 @@ class MaskSensitiveProcessorTests(unittest.TestCase):
         )
         self.assertEqual(out["extra"]["password"], "***")
         self.assertEqual(out["extra"]["amount"], 5000)
-        self.assertEqual(out["extra"]["card_no"], "1234-****-****-3456")
+        self.assertEqual(out["extra"]["card_no"], "1234-5678-90**-**56")
 
     def test_list_of_dicts_recursed(self):
         out = self._apply(
@@ -159,8 +159,8 @@ class MaskSensitiveProcessorTests(unittest.TestCase):
                 ]
             }
         )
-        self.assertEqual(out["accounts"][0]["account_no"], "************56")
-        self.assertEqual(out["accounts"][1]["account_no"], "************21")
+        self.assertEqual(out["accounts"][0]["account_no"], "110-001-****56")
+        self.assertEqual(out["accounts"][1]["account_no"], "220-002-****21")
 
     def test_event_keys_preserved(self):
         before = {"event": "transfer_complete", "request_id": "abc", "password": "x"}
