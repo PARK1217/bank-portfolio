@@ -24,6 +24,7 @@ import {
   type RagEvalStats,
 } from "@/lib/api";
 import { fmtDateTime, fmtNumber } from "@/lib/utils";
+import { AgentRunsSection } from "./agent-runs";
 
 
 // 환경별 Phoenix host. 로컬 docker-compose 가 6006 포트로 노출.
@@ -297,6 +298,9 @@ export default function ObservabilityPage() {
         </CardContent>
       </Card>
 
+      {/* 에이전트 실행 흐름 — AI_AGENT_RUN / AI_AGENT_STEP */}
+      <AgentRunsSection />
+
       {/* Phoenix iframe — 기존 카드 보존 */}
       <Card>
         <CardHeader className="pb-2">
@@ -453,6 +457,11 @@ function LlmCallDetailView({ detail }: { detail: LlmCallDetail }) {
         </span>
         {detail.purpose_cd ? <span>purpose: {detail.purpose_cd}</span> : null}
         {detail.status_cd ? <span>status: {detail.status_cd}</span> : null}
+        {detail.run_id ? (
+          <span>
+            실행 기록 run_id: <span className="font-mono">{detail.run_id}</span> (아래 &quot;에이전트 실행 흐름&quot;에서 확인)
+          </span>
+        ) : null}
       </div>
 
       {detail.raw_question ? (

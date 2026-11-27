@@ -100,7 +100,8 @@ async def get_llm_call(llm_call_id: int) -> dict | None:
             '       "STATUS_CD", "ERROR_MESSAGE", '
             '       "SYSTEM_PROMPT", "USER_PROMPT", "RAW_QUESTION", '
             '       "REWRITTEN_QUERY", "RETRIEVED_CONTEXT", "RESPONSE_TEXT" '
-            'FROM public."AI_LLM_CALL_LOG" '
+            + (', "RUN_ID" ' if _run_col() else "")
+            + 'FROM public."AI_LLM_CALL_LOG" '
             'WHERE "LLM_CALL_ID" = $1',
             llm_call_id,
         )
@@ -152,7 +153,15 @@ async def get_llm_call(llm_call_id: int) -> dict | None:
         "retrieved_context": ctx,
         "response_text": r["RESPONSE_TEXT"],
         "evaluation": evaluation,
+        # 에이전트 실행 기록(AI_AGENT_RUN) 연결 — db/30 적용 전이거나 전환 전 행이면 None
+        "run_id": str(r["RUN_ID"]) if _run_col() and r["RUN_ID"] else None,
     }
+
+
+def _run_col() -> bool:
+    from ..agents.tracing import trace_enabled
+
+    return trace_enabled()
 
 
 async def llm_call_stats() -> dict:

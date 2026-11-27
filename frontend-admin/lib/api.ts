@@ -541,6 +541,8 @@ export interface LlmCallDetail {
   retrieved_context: LlmRetrievedChunk[] | null;
   response_text: string | null;
   evaluation: RagEvalScores | null;
+  /** 에이전트 실행 기록(AI_AGENT_RUN) 연결 — 전환 전 행이면 null */
+  run_id?: string | null;
 }
 
 export interface LlmCallStats {
@@ -1346,4 +1348,87 @@ export function mapOverdueItem(raw: Record<string, unknown>): OverdueListItem {
     max_overdue_days: pick<number>(raw, ["max_overdue_days", "MAX_OVERDUE_DAYS"]) ?? 0,
     earliest_overdue_date: pick<string>(raw, ["earliest_overdue_date", "EARLIEST_OVERDUE_DATE"]) ?? null,
   };
+}
+
+
+// ---------------------------------------------------------------------------
+// 에이전트 실행 기록 (/api/admin/agent-runs) — AI_AGENT_RUN / AI_AGENT_STEP
+// ---------------------------------------------------------------------------
+
+export type AgentRunStatus = "running" | "ok" | "handoff" | "refused" | "error";
+
+export interface AgentRun {
+  run_id: string;
+  parent_run_id: string | null;
+  started_at: string;
+  finished_at: string | null;
+  duration_ms: number | null;
+  entry: "chat" | "fds" | "admin" | "eval";
+  user_ref: string | null;
+  audience_cd: string | null;
+  session_id: number | null;
+  request_summary: string | null;
+  route: string | null;
+  status: AgentRunStatus;
+  outcome: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  /** null = 단가·환율 확인 필요 */
+  cost_krw: number | null;
+  error: string | null;
+}
+
+export interface AgentStep {
+  step_id: string;
+  parent_step_id: string | null;
+  seq: number;
+  kind: "guard" | "router" | "agent" | "tool" | "llm" | "finalize";
+  name: string;
+  agent_id: string | null;
+  provider: string | null;
+  model: string | null;
+  input_summary: string | null;
+  output_summary: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_krw: number | null;
+  latency_ms: number | null;
+  started_at: string;
+  error: string | null;
+}
+
+export interface AgentRunDetail extends AgentRun {
+  steps: AgentStep[];
+  children: (AgentRun & { steps: AgentStep[] })[];
+  llm_call_ids: number[];
+}
+
+export interface AgentRunListResponse {
+  items: AgentRun[];
+  total: number;
+  trace_enabled: boolean;
+}
+
+export interface AgentUsageItem {
+  agent_id: string | null;
+  provider: string | null;
+  model: string | null;
+  calls: number;
+  failed: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_krw: number | null;
+  cost_unknown_calls: number;
+}
+
+export interface AgentUsageResponse {
+  days: number;
+  items: AgentUsageItem[];
+  totals: { runs: number; input_tokens: number; output_tokens: number; cost_krw: number | null; cost_unknown_calls: number } | null;
+  trace_enabled: boolean;
+}
+
+export interface AgentGraphResponse {
+  mermaid: string;
+  visited: string[];
 }
