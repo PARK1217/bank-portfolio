@@ -501,7 +501,7 @@ LLM 호출이 실패해도 룰 한국어 설명을 슬래시로 결합한 fallba
 
 ### LLM 호출은 외부 API 멀티 폴백
 
-`Groq Llama 3.1-8B-Instant` 를 1순위로 쓰고, 키 없으면 자동으로 `Mistral` → `HuggingFace` 순으로 fallback. 어느 키도 없으면 LLM 합성을 스킵하고 약관 발췌만 그대로 보여줍니다 (서비스 절대 안 끊김).
+모든 LLM 호출은 공통 어댑터(`backend/app/agents/llm.py`, LangChain 채팅 모델) 한 곳을 지납니다. `LLM_PROVIDER` 를 1순위로 쓰고, 키가 있는 제공사 순서(Groq → Mistral → HuggingFace)로 fallback 합니다. 기본 모델은 Groq `openai/gpt-oss-20b`, Mistral `ministral-8b-latest`, HF `meta-llama/Llama-3.1-8B-Instruct` 입니다. 이전 기본 모델(`llama-3.1-8b-instant`, `open-mistral-7b`)은 지원이 종료됐습니다. `.env` 의 `AGENT_MODEL_FAST|BALANCED|TOP` 으로 바꿀 수 있습니다. 어느 키도 없거나 모두 실패하면 LLM 합성을 건너뛰고 약관 제목 안내만 보여줍니다 (서비스 절대 안 끊김).
 
 ### 답변 렌더링 — react-markdown + remark-gfm
 
@@ -527,6 +527,110 @@ LLM 을 호출할 때마다 다음이 자동으로 영구 기록됩니다:
 2. **Phoenix UI iframe 임베드** — 같은 화면 아래쪽에 외부 도구 그대로. trace 타임라인·토큰 누적·지연 분포 등.
 
 "왜 이 답변이 나왔는지" 어떤 시점이든 사후 재현 가능 — 캐시 hit 시점에도 같은 프롬프트가 그대로 남아 있어 추적성이 끊기지 않습니다.
+
+## 에이전트 구성
+
+다온뱅크 챗봇은 요청을 **안내 에이전트**가 받아 기능별 에이전트에게 나눠 맡기는 구조입니다. 에이전트 연결은 LangGraph, 모델 호출·도구·검색은 LangChain 으로 만들었습니다. 그래프 정의는 `backend/app/agents/graph.py` 한 파일, 에이전트·도구·한도는 `backend/config/agents.yaml` 에 있습니다.
+
+```mermaid
+flowchart TD
+  S([요청]) --> G{앞단 가드<br/>욕설·인사·단답 / 권한 / 범위 밖}
+  G -->|걸림| F[마무리<br/>메시지·LLM 로그·실행 기록]
+  G -->|통과| R{안내 에이전트<br/>규칙: 다중 주제 → 상품 → 사기 → 이체 갈래 → FAQ}
+  R -->|다중 주제 / 이체 갈래 미정| C[되묻기]
+  R -->|상품 추천| P[상품 추천 에이전트]
+  R -->|사기·사고| I[사기·사고 신고 에이전트]
+  R -->|그 밖| Q[약관·FAQ·SOP 상담 에이전트 RAG]
+  Q -->|답 있음| F
+  Q -->|근거 부족 + 부분 신호<br/>ROUTER_LLM_FALLBACK=1 일 때만| L{안내 에이전트 LLM 분류 1회}
+  L -->|product| P
+  L -->|incident| I
+  L -->|faq·실패| F
+  C --> F
+  P --> F
+  I --> F
+  F --> E([응답 · route · run_id])
+  F -.비동기.-> V[답변 평가 에이전트]
+```
+
+| 에이전트 | 하는 일 | 쓰는 도구 | 끝내는 기준 | 모델 |
+|---|---|---|---|---|
+| 안내 에이전트 | 전환 전과 같은 순서의 규칙으로 경로를 정함. 근거 부족으로 끝난 질문에만(기본 꺼짐) LLM 분류 1회 | - | 경로 1개 | fast |
+| 약관·FAQ·SOP 상담 | KEYWORD/FAQ 는 FAQ 본문 그대로, VECTOR 는 근거 청크로 LLM 1회 합성 + 출처 | rewrite_query, search_knowledge(pgvector 리트리버), suggest_actions, get_follow_ups | 근거 있는 답 / 거리 > 0.70 이면 상담원 연결 안내 / LLM 실패 시 약관 제목 안내 | balanced |
+| 상품 추천 | 판매 중 상품 목록 + 상세 링크 (정해진 문구, 가입은 안 함) | list_products | 목록 또는 "상품 없음" 안내 | LLM 없음 |
+| 사기·사고 신고 | 긴급 연락처(1588-0098·1332·112) + 신고 이동 버튼 (정해진 문구) | get_safety_script | 안내 + 전화·신고 연결 | LLM 없음 |
+| 이상거래 설명(백오피스) | FDS 규칙 결과·이상 점수를 쉬운 말 3~4문장으로 | get_rule_descriptions | 설명 1개 / 실패 시 규칙 설명 결합 | fast |
+| FAQ 초안(관리자) | 답을 못 찾은 질문 묶음으로 FAQ 초안 1건 | - | JSON 1건 (저장·승인은 사람) | balanced |
+| 답변 평가(비동기) | 답변 뒤 4지표(faithfulness 등) 채점 | - | 점수 4개 | balanced |
+
+모든 기능 에이전트는 "정해진 도구 순서 → LLM 최대 1회" 방식입니다. 대체 체인에 8B급 모델·HF 가 섞여 있어 LLM 이 도구를 고르는 루프는 쓰지 않습니다.
+
+### 에이전트가 하는 일 / 사람이 하는 일
+
+| 에이전트가 함 | 사람이 승인하거나 정해진 코드가 함 (에이전트 도구 목록에 없음) |
+|---|---|
+| 약관·FAQ 안내, 상품 목록 안내, 사고 신고 안내, 이상거래 설명, FAQ 초안, 답변 채점 | 이체·정산·자동이체, 대출 심사(XGBoost·SHAP)·실행, FDS 규칙·이상 점수, 계좌·고객 상태 변경, FAQ 승인·반려, 알림 발송, 인증·권한 |
+
+에이전트 도구는 읽기 전용입니다. PG `transaction(readonly=True)` 와 SELECT/WITH 만 통과하는 연결 래퍼로 코드에서 강제하고, `forbidden_tools` 목록은 테스트가 검사합니다.
+
+## 실행 기록 (백오피스)
+
+요청 한 건마다 어떤 에이전트가 어떤 순서로 일했는지와 단계별 입력·결과(가린 요약)·모델·토큰·비용을 관리자 콘솔 `/observability` 의 **"에이전트 실행 흐름"** 카드에서 봅니다. 아래 캡처는 실제 Groq 키로 호출해 찍었습니다(격리 검증 스택).
+
+![실행 목록 · 에이전트별 사용량](docs/screenshots/agent-trace-list.jpg)
+![실행 흐름 그래프 · 단계별 펼치기](docs/screenshots/agent-trace-flow.jpg)
+
+- 이 화면은 기존 감사 로그와 같은 권한(`require_admin`)으로만 열립니다.
+- 기록 테이블: `AI_AGENT_RUN`(요청 1건), `AI_AGENT_STEP`(guard·router·agent·tool·llm·finalize 단계). 기존 `AI_LLM_CALL_LOG` 에는 `RUN_ID`·`STEP_ID` 만 더했습니다.
+- 비용(원) = 토큰 × 모델 단가(`backend/config/llm_prices.yaml`, 확인 날짜 2026-11-27) × 환율(`USD_KRW_RATE`). 환율 1차 출처를 확인하지 못해 비워 두었으므로 지금은 "단가 확인 필요"로 표시됩니다.
+- Phoenix 에도 LangChain 자동 계측으로 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·LLM span 과 토큰이 남습니다.
+
+## 전환 전후 비교
+
+같은 평가셋(RAG 골든셋 102문항 + 라우터 대표 질문 24개)으로 에이전트 구조로 바꾸기 전과 후를 같은 DB·같은 시점에 번갈아 쟀습니다.
+
+| 항목 | 전 | 후 | 메모 |
+|---|---|---|---|
+| 검색 적중률 (Hit@5 / MRR) | 0.880 / 0.783 | 0.880 / 0.783 | 출력 전체가 같음 |
+| 거절·가드 정확도 (OOD 거절 / 가드) | 6/6 · 3/4 | 6/6 · 3/4 | |
+| 경로·응답 동일성 (131요청 × 3회) | - | 120건 같음, 11건 다름 | 다른 11건은 모두 관리자 챗봇 500 오류 수정 |
+| 평균 응답 시간 (LLM 없는 경로 p50 / 평균) | 83.0 / 88.9ms | 83.7 / 95.3ms | 그래프 실행 비용 약 +5ms. 실행 기록 저장은 1ms 미만 |
+| 요청당 평균 토큰 (LLM 답 1건) | 1,526 / 246 | 1,485 / 249 | 같은 프롬프트 |
+| 요청당 평균 비용 (LLM 답 1건) | $0.000188 | $0.000186 | 원화는 환율 미확인("단가 확인 필요") |
+| 테스트 | 25건 중 16 실패 | 131 통과 | 경로 회귀·라우터·도구 안전·실행 기록·실제 PG 포함 |
+
+LLM 호출 지연은 무료 플랜 하루 토큰 한도에 걸려 같은 조건으로 다시 재지 못했습니다(after.md 4장). 자세한 결과: `docs/agent-migration/before.md`, `docs/agent-migration/after.md`, 교훈 `docs/agent-migration/lessons.md`
+
+## 실행 방법 (에이전트 관련 추가분)
+
+```bash
+# 1) 환경 변수: backend/.env.example 의 "에이전트 구조" 항목 이름을 .env 에 채웁니다 (비워도 기본값으로 동작)
+# 2) 기록 테이블 마이그레이션 — 이미 데이터가 있는 DB 는 initdb 마운트가 실행되지 않으므로 직접 적용합니다
+docker exec -i bank-portfolio-postgres psql -U bank -d bank -v ON_ERROR_STOP=0 < db/30_agent_trace.sql
+docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\d "AI_LLM_CALL_LOG"'   # RUN_ID·STEP_ID 가 보이면 적용됨
+docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\dt "AI_AGENT_*"'      # AI_AGENT_RUN·AI_AGENT_STEP
+#    문장마다 lock_timeout 5초 — 잠금 때문에 실패한 문장이 있으면 같은 명령을 다시 실행 (IF NOT EXISTS)
+#    적용하지 않아도 서버는 실행 기록만 끄고 그대로 동작합니다 (시작 로그 agent_trace_disabled)
+# 3) 서버 실행
+docker compose up -d --build backend
+# 4) 테스트 (라우터 분기, 에이전트별, 도구 읽기 전용, 실행 기록, 백오피스 권한)
+docker compose run --rm --no-deps -v .:/repo -w /repo/backend backend sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
+#    PG 읽기 전용 검사·백오피스 SQL 까지: -e TEST_PG_DSN=postgresql://bank:bank1234@postgres:5432/bank 를 더하고 postgres 를 띄운 상태로
+# 5) 경로 회귀 측정 (골든셋 102 + 라우터 사례 24) · 비교
+docker compose exec backend python -m app.scripts.eval_chat_paths run --out /app/data/eval/paths.jsonl --pace 40
+docker compose exec backend python -m app.scripts.eval_chat_paths compare /app/data/eval/A.jsonl /app/data/eval/B.jsonl
+```
+
+| 환경 변수 | 설명 |
+|---|---|
+| `LLM_PROVIDER` | 1순위 제공사 (기존 변수 그대로). 그 뒤는 키가 있는 제공사 순 groq → mistral → huggingface |
+| `AGENT_MODEL_FAST` / `AGENT_MODEL_BALANCED` / `AGENT_MODEL_TOP` | 수준별 모델 `"제공사:모델,제공사:모델"` (비우면 기본 모델) |
+| `ROUTER_LLM_FALLBACK` | 근거 부족으로 끝난 질문만 LLM 으로 다시 분류 (기본 0 = 꺼짐 → 전환 전과 같은 동작) |
+| `ROUTER_LLM_TIMEOUT_SEC` | 라우터 LLM 분류 타임아웃 (기본 5초) |
+| `AGENT_TRACE_ENABLED` | 실행 기록 켜기 (기본 1) |
+| `USD_KRW_RATE` | 비용 계산 환율 (비우면 비용 NULL) |
+
+---
 
 ---
 

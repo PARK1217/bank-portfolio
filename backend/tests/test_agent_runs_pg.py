@@ -25,6 +25,8 @@ async def pg_pool(monkeypatch):
     import app.db as appdb
     from app.agents import tracing
 
+    if not MIGRATION.exists():
+        pytest.skip(f"{MIGRATION} 없음 — 저장소 루트(db/)가 보이게 마운트해야 함")
     pool = await asyncpg.create_pool(os.environ["TEST_PG_DSN"], min_size=1, max_size=2)
     sql = MIGRATION.read_text(encoding="utf-8")
     stmts = re.findall(r'CREATE TABLE IF NOT EXISTS public\."AI_AGENT_(?:RUN|STEP)".*?\n\);', sql, flags=re.S)
