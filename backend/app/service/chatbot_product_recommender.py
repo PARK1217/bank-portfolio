@@ -18,6 +18,8 @@ trigger (false positive 최소화 위해 보수적 — 둘 다 AND)
 
 from __future__ import annotations
 
+from contextlib import nullcontext
+
 from ..db import get_pool
 
 
@@ -57,9 +59,9 @@ def detect_product_intent(message: str) -> str | None:
     return None
 
 
-async def fetch_products(product_type: str, limit: int = 10) -> list[dict]:
-    pool = get_pool()
-    async with pool.acquire() as conn:
+async def fetch_products(product_type: str, limit: int = 10, conn=None) -> list[dict]:
+    # conn: 에이전트 도구가 넘기는 읽기 전용 연결. 없으면 지금처럼 풀에서 빌림.
+    async with (get_pool().acquire() if conn is None else nullcontext(conn)) as conn:
         rows = await conn.fetch(
             'SELECT "PRODUCT_ID", "PRODUCT_NAME" '
             'FROM public."PRODUCT" '

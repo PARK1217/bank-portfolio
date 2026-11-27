@@ -11,6 +11,7 @@ LLM 호출 없음 — 휴리스틱·SQL 만으로 동작.
 from __future__ import annotations
 
 import re
+from contextlib import nullcontext
 
 from ..db import get_pool
 
@@ -154,6 +155,7 @@ async def follow_up_questions(
     matched_faq_id: int | None,
     k: int = 3,
     audience: str = "USER",
+    conn=None,
 ) -> list[str]:
     """매칭 카테고리에서 동일 카테고리의 다른 FAQ 질문 k건. 매칭 없으면 토큰 overlap top-k.
 
@@ -167,8 +169,8 @@ async def follow_up_questions(
         ['ADMIN', 'BOTH'] if (audience or 'USER').upper() == 'ADMIN'
         else ['USER', 'BOTH']
     )
-    pool = get_pool()
-    async with pool.acquire() as conn:
+    # conn: 에이전트 도구가 넘기는 읽기 전용 연결(app/agents/readonly.py). 없으면 지금처럼 풀에서 빌림.
+    async with (get_pool().acquire() if conn is None else nullcontext(conn)) as conn:
         if matched_category and matched_category != "TERMS":
             if (audience or 'USER').upper() == 'ADMIN':
                 rows = await conn.fetch(
