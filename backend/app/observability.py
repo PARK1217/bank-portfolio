@@ -79,6 +79,12 @@ def init_tracing(app: FastAPI) -> bool:
         # LangChain/LangGraph 자동 계측 — 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·채팅 모델(LLM)
         # span 과 토큰 수를 OpenInference 형식으로 남긴다. 전환 전의 수동 LLM/RETRIEVER span 을 대신한다.
         try:
+            # langsmith 0.16 의 RunTree 가 pydantic 2.9(기존 고정 버전)에서 Path 전방 참조를 못 풀어
+            # "RunTree is not fully defined" 로 계측 콜백이 실패한다 → 계측 전에 한 번 다시 빌드.
+            import pathlib
+
+            from langsmith.run_trees import RunTree
+            RunTree.model_rebuild(_types_namespace={"Path": pathlib.Path})
             from openinference.instrumentation.langchain import LangChainInstrumentor
             LangChainInstrumentor().instrument()
         except Exception as e:  # pragma: no cover

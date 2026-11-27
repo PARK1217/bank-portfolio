@@ -138,7 +138,7 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
         cb = TraceCallbackHandler(trace, agent_id, parent) if trace is not None else None
         chat = build_chat_model(provider, model, max_tokens=max_tokens, timeout=timeout).with_config(
             metadata={"agent_provider": provider, "agent_model": model, "agent_id": agent_id},
-            run_name=f"{agent_id}.llm",
+            run_name=f"llm.{provider}",  # 이름에 "agent" 가 있으면 Phoenix 가 LLM 이 아니라 AGENT 로 분류함
         )
         t0 = time.perf_counter()
         try:

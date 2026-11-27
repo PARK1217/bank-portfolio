@@ -94,6 +94,12 @@ async def _run(out_path: Path, label: str, pace: float = 0.0) -> None:
     from app.service.token import InMemoryTokenStore, TokenService
 
     await init_pool()
+    try:  # 전환 후 코드: 서버 시작(lifespan)과 같게 실행 기록 테이블을 확인해 기록을 켠다
+        from app.agents.tracing import check_schema
+
+        await check_schema(get_pool())
+    except ImportError:  # 전환 전 코드
+        pass
     cb.load_corpora(DATA)
     tokens = TokenService(InMemoryTokenStore())
     cases = load_cases()
