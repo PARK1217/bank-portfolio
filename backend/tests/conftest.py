@@ -107,6 +107,7 @@ class FakeDB:
         self.followup_rows: list[dict] = []
         self.messages: list[tuple] = []
         self.llm_logs: list[tuple] = []
+        self.evals: list[dict] = []
         self.schema_ok = 3  # information_schema 확인: 테이블·컬럼 3개 모두 있음
 
     def sql_seen(self, needle: str) -> bool:
@@ -130,6 +131,12 @@ def db(monkeypatch):
     monkeypatch.setattr(chatbot, "_EMBED_MODEL", _FakeEmbed())
     chatbot_cache.clear_cache()
     tracing.set_schema_ok(True)  # 실행 기록도 가짜 DB 에 쓴다
+
+    # 답변 평가(백그라운드 task)는 기록만 하고 돌리지 않는다 — 평가 에이전트는 test_agent_nodes 에서 따로 검사.
+    async def _no_eval(**kw):
+        fdb.evals.append(kw)
+
+    monkeypatch.setattr(chatbot, "_evaluate_and_publish", _no_eval)
     yield fdb
     tracing.set_schema_ok(None)
     chatbot_cache.clear_cache()

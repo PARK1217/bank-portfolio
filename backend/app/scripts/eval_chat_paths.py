@@ -97,14 +97,18 @@ async def _run(out_path: Path, label: str, pace: float = 0.0) -> None:
     cb.load_corpora(DATA)
     tokens = TokenService(InMemoryTokenStore())
     cases = load_cases()
-    vector_ids = [c["id"] for c in cases if c["expected_tier"] == "VECTOR"][:5]
-    plan = [(c, 1) for c in cases] + [(c, 2) for c in cases if c["id"] in vector_ids]
+    # 첫 바퀴에서 실제로 VECTOR 로 끝난 앞 5개를 한 번 더 보내 캐시 적중 경로를 잰다.
+    plan = [(c, 1) for c in cases]
+    vector_seen: list[dict] = []
 
     started = datetime.now()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     lat: list[float] = []
     with out_path.open("w", encoding="utf-8") as f:
-        for c, attempt in plan:
+        i = 0
+        while i < len(plan):
+            c, attempt = plan[i]
+            i += 1
             cno = ADMIN_NO if c["audience"] == "ADMIN" else USER_NO
             t0 = time.perf_counter()
             err = None
@@ -127,6 +131,10 @@ async def _run(out_path: Path, label: str, pace: float = 0.0) -> None:
             # 답변 평가 4회도 같은 한도를 쓴다.
             if pace and attempt == 1 and (row["tier"] == "VECTOR" or err):
                 await asyncio.sleep(pace)
+            if attempt == 1 and row["tier"] == "VECTOR" and len(vector_seen) < 5:
+                vector_seen.append(c)
+            if i == len(cases):  # 첫 바퀴 끝 → 캐시 바퀴
+                plan += [(vc, 2) for vc in vector_seen]
 
     # 끝에 남은 답변 평가 task 가 LLM 로그를 마저 쓰도록 잠깐 기다린 뒤 집계한다.
     await asyncio.sleep(min(pace, 20))

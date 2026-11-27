@@ -87,6 +87,30 @@ async def evaluate_rag(
     question: str,
     retrieved_docs: list[dict],
     answer: str,
+    parent_run_id=None,
+) -> dict[str, float | None]:
+    """답변 평가 에이전트(answer_eval_agent) — 노드 1개 그래프로 실행하고 실행 기록을 따로 남긴다.
+
+    parent_run_id: 이 답변을 만든 채팅 실행(AI_AGENT_RUN) — 백오피스에서 두 실행을 잇는다.
+    """
+    from ..agents.graph import run_single
+
+    def _outcome(scores: dict) -> tuple[str, str]:
+        ok = any(v is not None for v in scores.values())
+        return ("ok", "scored") if ok else ("error", "eval_failed")
+
+    return await run_single(
+        entry="eval", agent_id="answer_eval_agent",
+        fn=lambda inp: _evaluate(inp["question"], inp["retrieved_docs"], inp["answer"]),
+        inputs={"summary": question, "question": question, "retrieved_docs": retrieved_docs, "answer": answer},
+        outcome_of=_outcome, parent_run_id=parent_run_id,
+    )
+
+
+async def _evaluate(
+    question: str,
+    retrieved_docs: list[dict],
+    answer: str,
 ) -> dict[str, float | None]:
     """RAG 응답 4 지표 평가. 병렬 LLM 호출.
 

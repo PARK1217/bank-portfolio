@@ -285,7 +285,10 @@ def use_trace(trace: Trace):
     try:
         yield trace
     finally:
-        _current.reset(token)
+        try:
+            _current.reset(token)
+        except ValueError:  # 이벤트 루프 종료 등으로 다른 Context 에서 정리될 때
+            pass
 
 
 # ---------------------------------------------------------------------------

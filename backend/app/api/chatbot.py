@@ -63,6 +63,8 @@ def _to_msg(m: dict) -> ChatMessageItem:
         follow_up_questions=m.get("follow_up_questions") or [],
         intent=m.get("intent"),
         created_at=m["created_at"],
+        route=m.get("route"),
+        run_id=m.get("run_id"),
     )
 
 

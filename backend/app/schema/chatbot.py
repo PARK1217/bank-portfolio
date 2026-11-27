@@ -48,6 +48,10 @@ class ChatMessageItem(BaseModel):
         description="ASSISTANT 응답 의도. None=일반 답변, 'DISAMBIGUATE'=다중 주제 우선순위 질의 (핸드오프·피드백 숨김, follow_up_questions 가 선택 옵션)",
     )
     created_at: datetime
+    route: str | None = Field(
+        None, description="이 답을 만든 경로(pre_guard / clarify / faq_agent / product_agent / incident_agent). 새 응답에만"
+    )
+    run_id: str | None = Field(None, description="실행 기록 AI_AGENT_RUN.RUN_ID (기록이 꺼져 있으면 None)")
 
 
 class ChatSendRequest(BaseModel):
