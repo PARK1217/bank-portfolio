@@ -53,6 +53,9 @@ Interface Hub 파일럿 다음으로 다온뱅크 챗봇을 "기능별 에이전
 11. **측정 중에 다른 무거운 작업을 돌리면 안 된다.** 첫 전환 후 측정을 새 Dockerfile 빌드(pip 설치)와 동시에 돌려 LLM 없는 경로가 +40ms 로 나왔다.
     서버 없이 일회용 컨테이너로 스크립트만, 전/후를 번갈아 다시 쟀다. 측정 스크립트가 서버와 달리 실행 기록 테이블 확인(check_schema)을 안 해서
     처음엔 기록 저장 비용이 빠진 채 쟀던 것도 고쳤다.
+13. **라이브 배포 뒤 관리자 화면 전체가 500.** frontend-admin 이미지는 mermaid 를 넣어 새로 빌드했지만, compose 가 `/app/node_modules` 를 익명 볼륨으로 붙여
+    `docker compose up` 으로 다시 만든 컨테이너가 옛 node_modules(mermaid 없음)를 물려받았다. `up -d -V`(익명 볼륨 새로 만들기)로 해결.
+    배포 확인 항목에 백엔드만 넣고 관리자 화면을 실제로 열어 보지 않아 사흘 뒤에야 알았다.
 12. **테스트 끝에 남은 백그라운드 task.** 답변 평가 `create_task` 가 루프 종료 뒤 contextvar reset 에서 `ValueError` 를 냈다. 테스트에서는 평가 task 를 기록만 하게 바꾸고, `use_trace` 의 reset 을 감쌌다.
 
 ## 3. 기준 문서(AGENT_STANDARD.md · templates)에 고칠 점

@@ -613,6 +613,9 @@ docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\dt "AI_AGENT_*
 #    적용하지 않아도 서버는 실행 기록만 끄고 그대로 동작합니다 (시작 로그 agent_trace_disabled)
 # 3) 서버 실행
 docker compose up -d --build backend
+#    frontend-admin 은 package.json 이 바뀌었으면(이번엔 mermaid 추가) 이미지를 다시 빌드한 뒤 -V 로 띄웁니다.
+#    compose 가 node_modules·.next 를 익명 볼륨으로 붙여, -V 가 없으면 옛 node_modules 를 물려받아 'Module not found' 로 모든 화면이 500 이 됩니다.
+docker compose up -d --build --no-deps -V frontend-admin
 # 4) 테스트 (라우터 분기, 에이전트별, 도구 읽기 전용, 실행 기록, 백오피스 권한)
 docker compose run --rm --no-deps -v .:/repo -w /repo/backend backend sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q"
 #    PG 읽기 전용 검사·백오피스 SQL 까지: -e TEST_PG_DSN=postgresql://bank:bank1234@postgres:5432/bank 를 더하고 postgres 를 띄운 상태로
