@@ -63,7 +63,8 @@ async def get_llm_call_route(
     llm_call_id: int,
     admin: CurrentAdmin = Depends(require_admin),
 ) -> dict:
-    row = await get_llm_call(llm_call_id)
+    # 원문(프롬프트·질문·응답)은 ADMIN 만. 감사(AUDIT) 계정은 숫자·근거 메타만 (공통 작업 8)
+    row = await get_llm_call(llm_call_id, can_view_raw=admin.auth_level_cd == "ADMIN")
     if row is None:
         raise HTTPException(status_code=404, detail={"code": E_NOT_FOUND, "message": "해당 LLM 호출을 찾을 수 없습니다."})
     return row

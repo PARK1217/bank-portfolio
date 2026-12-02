@@ -3,6 +3,8 @@
 - 요청마다 Trace 1개를 만들고 contextvar 로 흘려보낸다. 노드·도구·LLM 어댑터·콜백이 단계를 더한다.
 - 저장은 요청 끝에 한 번(채팅: finalize 가 메시지 INSERT 와 같은 연결·트랜잭션 안 SAVEPOINT 로).
 - 기록에는 개인정보를 가린 200자 요약만 남긴다. 키·비밀번호는 남기지 않는다.
+  회원(실제 고객) 내용이 들어간 실행은 요약 대신 구조만(예: "[글 23자]") — 공통 작업 8 원문 저장 원칙.
+- LLM 시도마다 CallRecord(agents/calllog.py) 를 모아 실행 기록과 같이 AI_LLM_CALL_LOG 에 쓴다(db/32 가 있을 때).
 - 시작할 때 새 테이블·컬럼이 있는지 확인한다(check_schema). 없으면 기록을 끈다
   → 라이브 DB 에 db/30_agent_trace.sql 을 적용하기 전에 배포해도 지금과 똑같이 동작.
 """
@@ -59,6 +61,9 @@ async def check_schema(pool) -> bool:
                 "  (table_name = 'AI_AGENT_STEP' AND column_name = 'COST_USD'))"
             )
         set_schema_v2(int(n2 or 0) == 4)
+        from .calllog import check_schema_v3
+
+        await check_schema_v3(pool)
     except Exception:
         log.exception("agent_trace_schema_check_failed")
         _SCHEMA_OK = False
@@ -102,6 +107,20 @@ def mask_text(text: str) -> str:
     s = _PHONE_RE.sub(lambda m: m.group(0)[:3] + "-****-****", s)
     s = _ACCOUNT_RE.sub(lambda m: mask_account_no(m.group(0)), s)
     return redact_for_user(s) or ""
+
+
+def shape(value: Any) -> str | None:
+    """원문 없이 구조만 — 회원 내용이 들어간 실행의 요약 대신."""
+    if value is None:
+        return None
+    if isinstance(value, str):
+        return f"[글 {len(value)}자]"
+    if isinstance(value, (list, tuple)):
+        return f"[목록 {len(value)}건]"
+    if isinstance(value, dict):
+        keys = list(value.keys())[:8]
+        return f"[키 {len(value)}개: {', '.join(map(str, keys))}]"
+    return f"[{type(value).__name__}]"
 
 
 def summarize(value: Any, limit: int = 200) -> str | None:
@@ -159,14 +178,15 @@ class Step:
     latency_ms: int | None = None
     started_at: datetime = field(default_factory=datetime.now)
     error: str | None = None
+    raw: bool = True               # False 면 요약 대신 구조만(회원 내용)
     _t0: float = field(default_factory=time.perf_counter, repr=False)
 
     def done(self, output: Any = None, *, error: str | None = None) -> None:
         self.latency_ms = max(0, int((time.perf_counter() - self._t0) * 1000))
         if output is not None:
-            self.output_summary = summarize(output)
+            self.output_summary = summarize(output) if self.raw else shape(output)
         if error:
-            self.error = error[:500]
+            self.error = mask_text(error)[:500]
 
 
 @dataclass
@@ -179,6 +199,7 @@ class Trace:
     parent_run_id: uuid.UUID | None = None
     user_type: str | None = None          # admin | member | demo | system
     requested_model: str | None = None    # 사용자가 고른 모델 "제공사:모델" (자동이면 None)
+    content_owner: str | None = None      # 프롬프트 내용의 주인(admin|member|demo|system). 없으면 user_type
     run_id: uuid.UUID = field(default_factory=uuid.uuid4)
     started_at: datetime = field(default_factory=datetime.now)
     steps: list[Step] = field(default_factory=list)
@@ -186,8 +207,24 @@ class Trace:
     status: str = "ok"
     outcome: str | None = None
     error: str | None = None
+    calls: list = field(default_factory=list)   # CallRecord — LLM 시도마다(실패·대체 포함)
     _stack: list[Step] = field(default_factory=list, repr=False)
     _counts: dict[str, int] = field(default_factory=dict, repr=False)
+
+    # --- 원문 정책 ---
+    @property
+    def owner(self) -> str:
+        """프롬프트에 들어간 내용의 주인. 채팅인데 모르면 회원으로 본다(원문을 남기지 않는 쪽)."""
+        return self.content_owner or self.user_type or ("member" if self.entry == "chat" else "system")
+
+    @property
+    def raw(self) -> bool:
+        from .calllog import raw_allowed
+
+        return raw_allowed(self.owner)
+
+    def summary_of(self, value: Any) -> str | None:
+        return summarize(value) if self.raw else shape(value)
 
     # --- 단계 기록 ---
     def current_parent(self) -> Step | None:
@@ -197,7 +234,8 @@ class Trace:
             parent: Step | None = None) -> Step:
         par = parent if parent is not None else self.current_parent()
         st = Step(seq=len(self.steps) + 1, kind=kind, name=name, agent_id=agent_id,
-                  parent_step_id=par.step_id if par else None, input_summary=summarize(input))
+                  parent_step_id=par.step_id if par else None, input_summary=self.summary_of(input),
+                  raw=self.raw)
         self.steps.append(st)
         return st
 
@@ -263,7 +301,7 @@ class Trace:
                     '"SESSION_ID", "REQUEST_SUMMARY", "ROUTE", "STATUS", "OUTCOME", '
                     '"TOTAL_INPUT_TOKENS", "TOTAL_OUTPUT_TOKENS", "ERROR"')
         run_args = [self.run_id, self.parent_run_id, self.started_at, self.entry, self.user_ref, self.audience,
-                    self.session_id, summarize(self.request), self.route, self.status, self.outcome,
+                    self.session_id, self.summary_of(self.request), self.route, self.status, self.outcome,
                     self.total_input_tokens, self.total_output_tokens, self.error]
         if v2:
             run_cols += ', "TOTAL_COST_USD", "USER_TYPE", "REQUESTED_MODEL"'
@@ -284,6 +322,15 @@ class Trace:
                 step_cols += ', "COST_USD"'
             phs = ",".join(f"${i}" for i in range(1, len(rows[0]) + 1))
             await conn.executemany(f'INSERT INTO public."AI_AGENT_STEP" ({step_cols}) VALUES ({phs})', rows)
+        from . import calllog
+
+        pending = [c for c in self.calls if c.persisted_id is None]
+        if pending and calllog.schema_v3():
+            try:
+                async with conn.transaction():  # SAVEPOINT — 호출 기록이 실패해도 실행 기록은 남김
+                    await calllog.insert_calls(conn, pending, self.owner, self.run_id)
+            except Exception:
+                log.exception("ai_call_log_insert_failed", run_id=str(self.run_id))
         return True
 
     async def persist_alone(self, pool) -> bool:

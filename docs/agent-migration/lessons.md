@@ -64,6 +64,15 @@ Interface Hub 파일럿 다음으로 다온뱅크 챗봇을 "기능별 에이전
     429 를 요청 한도로만 보면 틀린다 — 본문에 credit·quota·billing 이 있으면 크레딧 부족으로 먼저 분류한다.
 17. **첫 질문은 임베딩 모델을 불러오느라 4분 걸렸다(로컬 콜드 스타트).** 관리자 화면 프록시가 먼저 끊어 500 을 보였지만 답은 정상으로 저장됐다.
     라이브는 HF 캐시를 컨테이너에 미리 넣어 두므로 같은 문제는 없지만, 로컬 확인 때는 첫 요청을 한 번 미리 보내 두는 게 낫다.
+18. **호출 기록 원문은 "누가 물었나"가 아니라 "누구 내용이 프롬프트에 들어갔나"로 갈라야 한다.** 답변 평가·이상거래 설명은 시스템이
+    돌리지만(`USER_TYPE=system`) 프롬프트에는 회원 질문·거래가 들어간다. 사용자 구분으로만 가르면 자동 작업 칸에 회원 원문이 남는다.
+    실행에 `content_owner` 를 따로 두고, 평가는 부모 채팅의 주인을, 이상거래 설명은 고객 번호(데모/회원)를, FAQ 초안은 회원으로 넘겼다.
+19. **가짜 DB 테스트는 SQL 인자 형 오류도 못 잡는다(10번 재발).** 실행 id 로 거를 때 기간 조건을 빼면서 `$1` 인자만 남겨
+    PG 가 "could not determine data type of parameter $1" 로 실패했다. 화면을 열어 보고서야 알았다. 조회 SQL 마다 실제 PG 테스트
+    (`test_ai_call_log_pg.py`)를 같이 넣는다.
+20. **PowerShell 로 SQL 파일을 넣으면 줄끝 한글 주석이 다음 줄을 먹는다.** `Get-Content` 기본 인코딩으로 db/32 를 넣었더니
+    `CREATE TABLE` 안의 `-- 한글 주석` 뒤 줄바꿈이 깨져 `"AGENT_ID"` 칸이 빠진 채 표가 만들어졌고, 다시 넣어도 `IF NOT EXISTS` 라 고쳐지지 않았다.
+    칸 설명은 `COMMENT ON` 으로만 달고, 빠질 수 있는 칸은 `ADD COLUMN IF NOT EXISTS` 를 한 번 더 둔다. 넣을 때는 bash 리다이렉트나 `-Encoding utf8`.
 12. **테스트 끝에 남은 백그라운드 task.** 답변 평가 `create_task` 가 루프 종료 뒤 contextvar reset 에서 `ValueError` 를 냈다. 테스트에서는 평가 task 를 기록만 하게 바꾸고, `use_trace` 의 reset 을 감쌌다.
 
 ## 3. 기준 문서(AGENT_STANDARD.md · templates)에 고칠 점

@@ -237,7 +237,11 @@ function RunDetail({ runId }: { runId: string }) {
         <span>run_id: <span className="font-mono">{detail.run_id}</span></span>
         {detail.user_ref ? <span>사용자: {detail.user_ref}</span> : null}
         {detail.session_id ? <span>세션: {detail.session_id}</span> : null}
-        {detail.llm_call_ids.length > 0 ? <span>LLM 호출 로그: #{detail.llm_call_ids.join(", #")}</span> : null}
+        {detail.llm_call_ids.length > 0 ? (
+          <a className="text-primary underline" href={`/ai-calls?run=${detail.run_id}`}>
+            AI 호출 {detail.llm_call_ids.length}건 보기 →
+          </a>
+        ) : null}
         {detail.error ? <span className="text-destructive">오류: {detail.error}</span> : null}
       </div>
 

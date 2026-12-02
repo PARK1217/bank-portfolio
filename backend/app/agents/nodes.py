@@ -22,6 +22,7 @@ from ..service.chatbot_offscope_guard import detect_offscope
 from ..service.chatbot_product_recommender import build_recommendation
 from ..service.chatbot_prompts import build_system_prompt
 from ..service.token import ResourceType
+from . import calllog
 from . import router as rt
 from . import user_models as um
 from .budget import BudgetReached
@@ -306,10 +307,18 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
             outcome = "vector_cache_hit"
             cache_latency_ms = max(1, int((time.perf_counter() - cache_t0) * 1000))
             llm_trace_id = uuid.uuid4().hex
+            tp = _text_policy(user_type)
             llm_log = {"kind": "cache", "trace_id": llm_trace_id, "step_id": None, "args": (
                 llm_trace_id, cached["model_name"], cache_latency_ms, created_by,
-                cached["system_prompt"], cached["user_prompt"], message,
-                cached["retrieved_context_json"], cached["answer"], audience, rewritten)}
+                cached["system_prompt"], tp(cached["user_prompt"]), tp(message),
+                cached["retrieved_context_json"], tp(cached["answer"]), audience, tp(rewritten)),
+                "record": calllog.CallRecord(
+                    agent_id="faq_agent", provider=cached.get("provider"), model=cached["model_name"], rank=None,
+                    system=cached["system_prompt"], user=cached["user_prompt"], output=cached["answer"],
+                    latency_ms=cache_latency_ms, input_tokens=0, output_tokens=0, trace_id=llm_trace_id,
+                    raw_question=message, rewritten=rewritten,
+                    retrieved_context_json=cached["retrieved_context_json"], audience=audience,
+                    cache_hit=True, created_by=created_by)}
             log.info("chatbot_cache_hit", trace_id=llm_trace_id, audience=audience, lat_ms=cache_latency_ms)
         else:
             # 캐시 없음 — 후보 청크 → LLM 1회
@@ -349,12 +358,18 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
                     llm_answer = res.text
                     extra["model_used"] = {"provider": res.provider, "model": res.model,
                                            "label": um.label(res.provider, res.model, user_type)}
-                    llm_trace_id = uuid.uuid4().hex
                     retrieved_ctx_json = cb._retrieved_context_json(top_term_rows)
+                    rec = res.record
+                    if rec is not None:  # 어댑터가 만든 호출 기록에 질문·근거 칸을 더 채운다
+                        rec.raw_question, rec.rewritten = message, rewritten
+                        rec.retrieved_context_json, rec.audience, rec.created_by = (
+                            retrieved_ctx_json, audience, created_by)
+                    llm_trace_id = rec.trace_id if rec is not None else uuid.uuid4().hex
+                    tp = _text_policy(user_type)
                     llm_log = {"kind": "llm", "trace_id": llm_trace_id, "step_id": res.step_id, "args": (
                         llm_trace_id, res.model, res.prompt_tokens, res.completion_tokens, llm_latency_ms,
-                        created_by, system_prompt, user_prompt, message, retrieved_ctx_json, llm_answer,
-                        audience, rewritten)}
+                        created_by, system_prompt, tp(user_prompt), tp(message), retrieved_ctx_json, tp(llm_answer),
+                        audience, tp(rewritten)), "record": rec}
                     after["llm_event"] = {
                         "trace_id": llm_trace_id, "model_name": res.model, "purpose_cd": "CHATBOT_RAG",
                         "prompt_tokens": res.prompt_tokens, "completion_tokens": res.completion_tokens,
@@ -371,6 +386,7 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
                             "system_prompt": system_prompt,
                             "user_prompt": user_prompt,
                             "model_name": res.model,
+                            "provider": res.provider,
                             "prompt_tokens": res.prompt_tokens,
                             "completion_tokens": res.completion_tokens,
                             "confidence": confidence,
@@ -446,6 +462,13 @@ _MESSAGE_SQL = (
 )
 
 
+def _text_policy(user_type: str | None):
+    """예전 칸(db/32 없을 때)에도 원문 저장 원칙 — 회원 내용은 비우고, 데모·관리자는 가린 원문."""
+    if calllog.raw_allowed(user_type):
+        return calllog.masked
+    return lambda _t: None
+
+
 def _llm_log_sql(kind: str, with_run: bool, nargs: int) -> str:
     extra = f", ${nargs + 1}, ${nargs + 2}" if with_run else ""
     cols = _LLM_LOG_COLS + (', "RUN_ID", "STEP_ID"' if with_run else "")
@@ -466,7 +489,15 @@ async def finalize(state: ChatState) -> dict:
     with_run = trace is not None and trace_enabled()
     async with get_pool().acquire() as conn:
         async with conn.transaction():
-            if llm_log:
+            rec = llm_log.get("record") if llm_log else None
+            if llm_log and with_run and rec is not None and calllog.schema_v3():
+                # db/32: 호출 기록 공통 칸(주인·순위·설정·오류 종류·비용…)으로. 원문은 주인 정책대로
+                try:
+                    async with conn.transaction():  # SAVEPOINT — 로그 실패해도 답은 나감
+                        llm_call_id = await calllog.insert_call(conn, rec, trace.owner, trace.run_id)
+                except Exception:
+                    log.exception("llm_call_log_insert_failed", trace_id=llm_log["trace_id"])
+            elif llm_log:
                 args = list(llm_log["args"])
                 if with_run:
                     args += [trace.run_id, llm_log.get("step_id")]
@@ -501,7 +532,8 @@ async def finalize(state: ChatState) -> dict:
         await kafka_svc.send_event(kafka_svc.TOPIC_CHATBOT_LLM_CALLS, ev, key=ev["trace_id"])
     if after.get("eval"):
         asyncio.create_task(cb._evaluate_and_publish(
-            **after["eval"], parent_run_id=trace.run_id if persisted else None))
+            **after["eval"], parent_run_id=trace.run_id if persisted else None,
+            content_owner=trace.owner if trace is not None else (state.get("user_type") or "member")))
 
     assistant_msg = {
         "message_id": int(asst_row["MESSAGE_ID"]),

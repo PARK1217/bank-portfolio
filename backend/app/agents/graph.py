@@ -114,12 +114,13 @@ def _single_graph(agent_id: str, fn: Callable[[dict], Awaitable[Any]]):
 
 async def run_single(*, entry: str, agent_id: str, fn: Callable[[dict], Awaitable[Any]], inputs: dict,
                      outcome_of: Callable[[Any], tuple[str, str]], parent_run_id=None, user_ref: str | None = None,
-                     audience: str | None = None, user_type: str = "system") -> Any:
+                     audience: str | None = None, user_type: str = "system",
+                     content_owner: str | None = None) -> Any:
     """기능 에이전트 1개를 그래프로 실행하고 실행 기록을 따로 저장한다(실패해도 결과에는 영향 없음)."""
     from ..db import get_pool
 
     trace = Trace(entry=entry, request=inputs.get("summary"), parent_run_id=parent_run_id,
-                  user_ref=user_ref, audience=audience, user_type=user_type)
+                  user_ref=user_ref, audience=audience, user_type=user_type, content_owner=content_owner)
     with use_trace(trace):
         try:
             out = await _single_graph(agent_id, fn).ainvoke(

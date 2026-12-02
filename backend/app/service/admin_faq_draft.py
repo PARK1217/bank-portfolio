@@ -131,6 +131,7 @@ async def generate_draft(
         inputs={"summary": f"FAQ 초안 — 질문 {len(questions)}건: {questions[0]}"},
         outcome_of=lambda r: ("ok", "draft") if r else ("error", "draft_failed"),
         audience=(audience_cd or "USER").upper(), user_type="admin",
+        content_owner="member",  # 회원 질문 묶음이 프롬프트에 들어감 → 원문 없이 숫자·구조만
     )
 
 

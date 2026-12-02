@@ -121,8 +121,44 @@
   - 비용 카드: 오늘 $0.0074 = 9.82원(ECOS 1,324.7원, 기준일 2026-12-02). 모델별 합 = 전체 = 하루 상한 사용액.
 - 고객 화면(3001)은 타입 검사만 했고 브라우저로 열어 보지는 않았다(워크트리에 node_modules 없음). 관리자 화면은 빌드·브라우저 확인.
 
-### 남은 일
+### 남은 일 (8장)
 
 1. 라이브: `db/31_ai_settings.sql` 적용, 운영 `.env` 에서 `GROQ_API_KEY`·`MISTRAL_API_KEY`·`HUGGINGFACE_API_KEY`·`LLM_PROVIDER` 줄 삭제(백업 뒤), `OPENAI_API_KEY`·`ANTHROPIC_API_KEY`·`ECOS_API_KEY`·`AI_SETTINGS_ADMINS` 추가. 새 이미지(langchain-anthropic) 빌드.
 2. `AI_SETTINGS_ADMINS` 에 넣을 비공개 직원 계정을 만든다(공개 데모 계정 ADMIN001 은 넣지 않음).
 3. OpenAI 계정 크레딧 — `gpt-6.2-sol` 이 크레딧 없음으로 실패한다. 싼 모델만 쓸 거면 그대로 둬도 된다.
+
+## 9. AI 호출 기록 (2026-12-03)
+
+공통 작업 8(`08-ai-call-logs.md`, 기준 모양 `reports/08-llm-calls-reference-latent.md`). 관리자 「AI 호출 기록」에서 LLM 시도 하나하나를 끝까지 따라간다.
+
+| 항목 | 전 | 후 |
+|---|---|---|
+| 남는 호출 | 챗봇 VECTOR 성공 호출만 `AI_LLM_CALL_LOG` | 모든 AI 작업의 시도마다 1줄 — 실패·빈 답·2순위 대체·캐시 적중·모델 시험 호출 포함, 실행 id 로 묶음 |
+| 원문 | 챗봇 프롬프트·질문·응답 원문을 가리지 않고 기한 없이 | 데모·관리자·자동 작업만 가린 원문 30일, 회원 내용은 숫자·구조만(글자 수·JSON 키). 30일 지나면 원문 칸만 비움 |
+| 시스템 프롬프트 | 호출마다 전문 | 해시 버전으로 `AI_PROMPT_TEXT` 에 한 번 |
+| 오류 | STEP 의 원문 500자 | 오류 종류(`no_credit`·`rate_limited`·`quota`·`timeout`·`no_model`·`bad_key`·`empty`·`error`) + 키를 가린 원문 |
+| 설정·캐시 토큰·비용 | 없음 | 실제로 보낸 max_tokens·effort·temperature(미전송)·제한 시간, 캐시 읽기/쓰기 토큰, 달러 비용 |
+| 실행 요약(`AI_AGENT_RUN/STEP`) | 가린 200자 요약 | 회원 내용이면 구조만("[글 23자]") |
+| Phoenix | 프롬프트·출력 원문 | span 구조·시간·토큰만(`OPENINFERENCE_HIDE_INPUTS/OUTPUTS=true`) |
+| 원문 열람 | 관리자·감사 모두 | ADMIN 만. 감사(AUDIT)는 숫자·구조만 |
+| 이상거래 설명 | 고객 실명을 LLM 에 보냄 | 보내지 않음 |
+
+원칙 밖이라 추천안으로 정한 것: Phoenix 원문 숨김, 원문 열람 ADMIN 만, 이상거래 설명 프롬프트에서 실명 빼기, 개인정보처리방침 위탁 표에 AI 제공사(국외) 추가.
+
+### 확인한 것 (로컬 격리 스택, 실제 키)
+
+- 테스트 185건 통과(새 20건 + 실제 PG 조회 SQL 테스트). 관리자 화면 타입 검사·빌드 통과.
+- 데모 채팅 1건(VECTOR, `claude-haiku-5-5`): 가린 원문·출처 3개·도구 단계(rewrite_query·search_knowledge·get_follow_ups)·실행 id. 이어진 답변 평가 4건.
+- 회원 채팅(새 LLM 호출·캐시 적중)과 그 답변 평가: 원문 칸 모두 NULL, 글자 수·JSON 키만. 실행 요약도 구조만.
+- 이상거래 설명 1건(데모 고객): 1순위 `gpt-6-luna` 「한도 소진」(OpenAI 무료 등급 하루 한도) → 2순위 haiku 가 답한 줄 두 개.
+- 모델 시험 호출 1줄(토큰 18/4, $0.0000038). 감사 권한으로 열면 원문 대신 "ADMIN 만" 안내.
+- 예전 행 소급 정리: 주인 미정 행 0, 원문이 남은 회원 행 0.
+- 화면을 열어 보고 찾은 문제 2개를 고쳤다: 실행 id 필터에서 PG 인자 오류(19번 교훈), 먼저 보낸 목록 요청이 늦게 와 거른 결과를 덮던 것.
+
+### 남은 일 (9장)
+
+1. 라이브: `db/32_ai_call_log.sql` 적용 → 배포 → DB 백업 뒤 `purge_ai_call_text --backfill --dry-run` 건수 확인 → 사용자 OK 뒤 `--backfill`(지울 수 없음).
+2. 운영 `.env` 에 `OPENINFERENCE_HIDE_INPUTS/OUTPUTS` 가 없어도 compose 기본값이 true 라 그대로 숨김. 라이브 Phoenix 에 이미 쌓인 원문 span 은 이 작업으로 지워지지 않는다(Phoenix 볼륨 정리는 따로 정할 일).
+3. Kafka `chatbot.rag.evaluations` 이벤트에는 질문·답이 실려 토픽 보관 기간(기본 7일) 동안 남는다 — 이 작업 범위 밖.
+4. 고객 채팅 기록 `AI_CHATBOT_MESSAGE` 는 고객이 자기 대화를 보는 데이터라 원문을 그대로 둔다(처리방침 "챗봇·상담 1년").
+

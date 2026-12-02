@@ -634,6 +634,7 @@ async def _evaluate_and_publish(
     retrieved_docs: list[dict],
     answer: str,
     parent_run_id=None,
+    content_owner: str | None = None,
 ) -> None:
     """RAG 응답 품질 평가 → Kafka 발행 (백그라운드 fire-and-forget).
 
@@ -646,7 +647,7 @@ async def _evaluate_and_publish(
 
         scores = await evaluate_rag(
             question=question, retrieved_docs=retrieved_docs, answer=answer,
-            parent_run_id=parent_run_id,
+            parent_run_id=parent_run_id, content_owner=content_owner,
         )
         await kafka_svc.send_event(
             kafka_svc.TOPIC_CHATBOT_RAG_EVALS,

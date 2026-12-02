@@ -88,10 +88,12 @@ async def evaluate_rag(
     retrieved_docs: list[dict],
     answer: str,
     parent_run_id=None,
+    content_owner: str | None = None,
 ) -> dict[str, float | None]:
     """답변 평가 에이전트(answer_eval_agent) — 노드 1개 그래프로 실행하고 실행 기록을 따로 남긴다.
 
     parent_run_id: 이 답변을 만든 채팅 실행(AI_AGENT_RUN) — 백오피스에서 두 실행을 잇는다.
+    content_owner: 그 채팅의 내용 주인 — 회원 채팅을 평가하면 이 호출도 원문 없이 숫자·구조만 남긴다.
     """
     from ..agents.graph import run_single
 
@@ -103,7 +105,7 @@ async def evaluate_rag(
         entry="eval", agent_id="answer_eval_agent",
         fn=lambda inp: _evaluate(inp["question"], inp["retrieved_docs"], inp["answer"]),
         inputs={"summary": question, "question": question, "retrieved_docs": retrieved_docs, "answer": answer},
-        outcome_of=_outcome, parent_run_id=parent_run_id,
+        outcome_of=_outcome, parent_run_id=parent_run_id, content_owner=content_owner or "member",
     )
 
 

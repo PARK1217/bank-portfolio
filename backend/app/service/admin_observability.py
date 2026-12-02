@@ -41,9 +41,11 @@ async def list_llm_calls(
     if cache_hit_yn:
         where.append(f'"CACHE_HIT_YN" = {_next()}')
         args.append(cache_hit_yn)
-    if purpose_cd:
-        where.append(f'"PURPOSE_CD" = {_next()}')
-        args.append(purpose_cd)
+    # db/32 부터 모든 AI 작업·실패 시도가 이 표에 남는다. 이 목록은 예전처럼 챗봇 답(성공·캐시)만 —
+    # 전체는 「AI 호출 기록」 화면(/api/admin/ai-calls).
+    where.append(f'"PURPOSE_CD" = {_next()}')
+    args.append(purpose_cd or "CHATBOT_RAG")
+    where.append("\"STATUS_CD\" = 'OK'")
     if q:
         where.append(f'"RAW_QUESTION" ILIKE {_next()}')
         args.append(f"%{q}%")
@@ -90,7 +92,8 @@ async def list_llm_calls(
     return {"items": items, "total": int(total or 0)}
 
 
-async def get_llm_call(llm_call_id: int) -> dict | None:
+async def get_llm_call(llm_call_id: int, can_view_raw: bool = True) -> dict | None:
+    """can_view_raw=False(감사 AUDIT 계정)면 프롬프트·질문·응답 원문을 비워 돌려준다(숫자·근거 메타만)."""
     pool = get_pool()
     async with pool.acquire() as conn:
         r = await conn.fetchrow(
@@ -101,6 +104,8 @@ async def get_llm_call(llm_call_id: int) -> dict | None:
             '       "SYSTEM_PROMPT", "USER_PROMPT", "RAW_QUESTION", '
             '       "REWRITTEN_QUERY", "RETRIEVED_CONTEXT", "RESPONSE_TEXT" '
             + (', "RUN_ID" ' if _run_col() else "")
+            + (', (SELECT p."TEXT" FROM public."AI_PROMPT_TEXT" p WHERE p."HASH" = "SYSTEM_HASH") AS system_text, '
+               '"RAW_TEXT_YN", "OWNER_TYPE", "TEXT_PURGED_AT" ' if _v3() else "")
             + 'FROM public."AI_LLM_CALL_LOG" '
             'WHERE "LLM_CALL_ID" = $1',
             llm_call_id,
@@ -146,16 +151,25 @@ async def get_llm_call(llm_call_id: int) -> dict | None:
         "latency_ms": r["LATENCY_MS"],
         "status_cd": r["STATUS_CD"],
         "error_message": r["ERROR_MESSAGE"],
-        "system_prompt": r["SYSTEM_PROMPT"],
-        "user_prompt": r["USER_PROMPT"],
-        "raw_question": r["RAW_QUESTION"],
-        "rewritten_query": r["REWRITTEN_QUERY"],
+        "system_prompt": r["SYSTEM_PROMPT"] or (r["system_text"] if _v3() else None),
+        "user_prompt": r["USER_PROMPT"] if can_view_raw else None,
+        "raw_question": r["RAW_QUESTION"] if can_view_raw else None,
+        "rewritten_query": r["REWRITTEN_QUERY"] if can_view_raw else None,
         "retrieved_context": ctx,
-        "response_text": r["RESPONSE_TEXT"],
+        "response_text": r["RESPONSE_TEXT"] if can_view_raw else None,
+        "raw_hidden": not can_view_raw,
+        "owner_type": r["OWNER_TYPE"] if _v3() else None,
+        "text_purged_at": r["TEXT_PURGED_AT"] if _v3() else None,
         "evaluation": evaluation,
         # 에이전트 실행 기록(AI_AGENT_RUN) 연결 — db/30 적용 전이거나 전환 전 행이면 None
         "run_id": str(r["RUN_ID"]) if _run_col() and r["RUN_ID"] else None,
     }
+
+
+def _v3() -> bool:
+    from ..agents.calllog import schema_v3
+
+    return schema_v3()
 
 
 def _run_col() -> bool:
@@ -177,7 +191,8 @@ async def llm_call_stats() -> dict:
             '       sum("PROMPT_TOKENS") AS prompt_tokens, '
             '       sum("COMPLETION_TOKENS") AS completion_tokens '
             'FROM public."AI_LLM_CALL_LOG" '
-            "WHERE \"CALLED_AT\" >= NOW() - INTERVAL '24 hours'"
+            "WHERE \"CALLED_AT\" >= NOW() - INTERVAL '24 hours' "
+            "AND \"PURPOSE_CD\" = 'CHATBOT_RAG' AND \"STATUS_CD\" = 'OK'"
         )
     total = int(r["total"] or 0)
     hits = int(r["cache_hits"] or 0)

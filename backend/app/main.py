@@ -24,6 +24,7 @@ from .api.admin_chatbot import router as admin_chatbot_router
 from .api.admin_faq_draft import router as admin_faq_draft_router
 from .api.admin_observability import router as admin_observability_router
 from .api.admin_agent_runs import router as admin_agent_runs_router
+from .api.admin_ai_calls import router as admin_ai_calls_router
 from .api.admin_ai_settings import router as admin_ai_settings_router
 from .api.admin_overdue import router as admin_overdue_router
 from .api.admin_product import router as admin_product_router
@@ -154,13 +155,15 @@ async def lifespan(app: FastAPI):
     # 자동이체 실행 워커 — AUTO_TRANSFER ACTIVE 스캔 + AUTO_TRANSFER_EXEC 적재.
     import asyncio as _asyncio
 
-    from .service import admin_health, auto_transfer_worker, settlement_recon_worker
+    from .service import admin_health, ai_call_purge, auto_transfer_worker, settlement_recon_worker
 
     auto_transfer_task = _asyncio.create_task(auto_transfer_worker.run())
     # 정산 대사 워커 — IN_DOUBT(무응답) 이체를 외부은행 재조회로 SETTLED/REVERSED 확정.
     settlement_recon_task = _asyncio.create_task(settlement_recon_worker.run())
     # 외부 통신망 헬스 스냅 워커 — EXTERNAL_API_HEALTH 5분 적재 (Phase 6 §9.2.3).
     external_health_task = _asyncio.create_task(admin_health.worker_loop())
+    # AI 호출 기록 원문 정리 — 보관 기간(기본 30일) 지난 원문 칸을 6시간마다 비움(숫자는 남김).
+    ai_call_purge_task = _asyncio.create_task(ai_call_purge.run())
     # FDS IsolationForest 모델 부팅 학습 — 시드+검증 누적 거래로 fit + pkl 저장.
     # 실패해도 graceful degrade (score 가 중립값 0.5 반환).
     try:
@@ -174,7 +177,8 @@ async def lifespan(app: FastAPI):
     auto_transfer_task.cancel()
     settlement_recon_task.cancel()
     external_health_task.cancel()
-    for _t in (auto_transfer_task, settlement_recon_task, external_health_task):
+    ai_call_purge_task.cancel()
+    for _t in (auto_transfer_task, settlement_recon_task, external_health_task, ai_call_purge_task):
         try:
             await _t
         except _asyncio.CancelledError:
@@ -299,6 +303,7 @@ api.include_router(admin_auto_transfer_router)
 api.include_router(admin_audit_router)
 api.include_router(admin_observability_router)
 api.include_router(admin_agent_runs_router)
+api.include_router(admin_ai_calls_router)
 api.include_router(admin_ai_settings_router)
 api.include_router(admin_faq_draft_router)
 api.include_router(admin_health_router)

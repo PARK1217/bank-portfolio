@@ -592,7 +592,25 @@ flowchart TD
 - 기록 테이블: `AI_AGENT_RUN`(요청 1건), `AI_AGENT_STEP`(guard·router·agent·tool·llm·finalize 단계). 기존 `AI_LLM_CALL_LOG` 에는 `RUN_ID`·`STEP_ID` 만 더했습니다.
 - 비용은 **달러로 저장**합니다: 토큰 × 모델 단가(`backend/config/llm_prices.yaml`) → `AI_AGENT_STEP.COST_USD`. 단가표에 없는 모델은 "단가 없음".
 - 같은 화면의 **"AI 비용"** 카드: 오늘·이번 달 합계, 모델별·기능별·사용자 구분별(관리자·일반 고객·데모 계정·백그라운드), 하루 상한 대비 사용액. 원화는 한국은행 ECOS 원/달러 매매기준율(`ECOS_API_KEY`, 하루 1번 받아 `AI_FX_RATE` 에 저장)로 바꿔 **기준일과 함께** 보여 줍니다. ECOS 를 못 받으면 마지막 저장값 → `USD_KRW_RATE` → 달러만 순서로 대체합니다. 합계는 실행 기록 단계 합과 같습니다(실제 PG 테스트로 확인).
-- Phoenix 에도 LangChain 자동 계측으로 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·LLM span 과 토큰이 남습니다.
+- Phoenix 에도 LangChain 자동 계측으로 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·LLM span 과 토큰이 남습니다. 단 프롬프트·출력 원문은 Phoenix 로 보내지 않습니다(`OPENINFERENCE_HIDE_INPUTS/OUTPUTS=true`) — 원문은 아래 「AI 호출 기록」 한 곳에서 가림·보관 기한을 적용합니다.
+
+### AI 호출 기록 — 무엇을 보냈고 무엇이 돌아왔나
+
+관리자 콘솔 **AI 호출 기록**(`/ai-calls`)에서 LLM 시도 하나하나를 끝까지 따라갑니다. 1순위 모델이 실패해 2순위가 답했으면 두 줄이 남고, 같은 실행 id 로 묶입니다. 캐시 적중·모델 시험 호출도 한 줄씩 남습니다.
+
+- **한 줄**: 시각 · 기능(약관·FAQ 상담, 답변 평가, 이상거래 설명, FAQ 초안, 안내 재분류, 모델 시험 호출) · 사용자 구분 · 모델(몇 순위) · 입력/출력 토큰 · 비용(원, ECOS 환율) · 시간 · 상태(성공 / 성공·대체 / 한도 소진·크레딧 없음·시간 초과 …).
+- **상세**: 언제·누가 / 보낸 것(시스템 프롬프트 버전(해시)·사용자 입력·다시 쓴 질문·보낸 프롬프트·실제 보낸 설정·같은 실행에서 부른 도구) / 받은 것(출력 원문·구조화 JSON) / 출처(약관·FAQ 조각 id·거리) / 결과(토큰·캐시 토큰·비용·시간·오류 종류와 가린 원문·답변 평가 점수). 같은 실행의 앞뒤 호출로 이동, 긴 글은 접고 펼치기·복사.
+- **자동 작업 탭**: 시각 기반 정기 AI 작업은 없고 이벤트마다 도는 이상거래 설명·답변 평가, 그리고 모델 시험 호출. 작업별 처리 건수·성공·대체·실패, 실패 원인, 비용, 최근 실행(발생 시각·실행 시각·호출 수·비용) → 「호출 보기」.
+- **원문 저장 원칙**(2026-12-02 결정): 데모 계정·관리자 본인·자동 작업 호출만 개인정보(전화·이메일·주민번호·계좌·키)를 가린 원문을 **30일** 보관하고, 실제 회원의 질문·고객 정보가 들어간 호출은 **원문 없이 숫자·구조만**(칸 이름·글자 수·출력 JSON 키) 남깁니다. 회원 채팅을 평가한 답변 평가·회원 거래의 이상거래 설명·회원 질문을 묶은 FAQ 초안도 회원 호출로 봅니다. 시스템 프롬프트(우리가 쓴 지시문)는 해시 버전으로 `AI_PROMPT_TEXT` 에 한 번만. 호출당 원문 상한 64KB(넘으면 잘림 표시). 30일 지난 원문은 6시간마다 비웁니다(행과 숫자는 남김).
+- **권한**: 관리자만(서버 `require_admin`). 원문은 ADMIN 만 보고, 감사(AUDIT) 계정은 숫자·구조만 봅니다. 열람은 감사 로그에 남습니다. 고객·데모 화면과 API 에는 나가지 않습니다.
+- 이상거래 설명 프롬프트에는 고객 실명을 보내지 않습니다(2026-12-02부터).
+
+![AI 호출 기록 목록](docs/screenshots/ai-calls-list.jpg)
+![데모 호출 상세 — 보낸 것·받은 것·도구·결과](docs/screenshots/ai-calls-detail-demo.jpg)
+![회원 호출 상세 — 원문 없이 크기만](docs/screenshots/ai-calls-detail-member.jpg)
+![자동 작업 탭](docs/screenshots/ai-calls-jobs.jpg)
+
+캡처는 로컬 격리 확인 스택에서 실제 OpenAI·Anthropic 키로 찍었습니다(1순위 `gpt-6-luna` 는 OpenAI 무료 등급 하루 한도로 「한도 소진」, 2순위 `claude-haiku-5-5` 가 대체).
 
 ## 전환 전후 비교
 
@@ -622,6 +640,11 @@ docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\dt "AI_AGENT_*
 #    적용하지 않아도 서버는 실행 기록만 끄고 그대로 동작합니다 (시작 로그 agent_trace_disabled)
 #    AI 모델 설정·환율·달러 비용 칸 (db/31). 없으면 기본 모델 순서로 돌고 저장·달러 비용만 꺼집니다 (시작 로그 agent_trace_usd_disabled)
 docker exec -i bank-portfolio-postgres psql -U bank -d bank -v ON_ERROR_STOP=0 < db/31_ai_settings.sql
+#    AI 호출 기록 칸·시스템 프롬프트 버전 표 (db/32). 없으면 챗봇 성공 호출만 예전 칸으로 남습니다 (시작 로그 ai_call_log_v3_disabled)
+docker exec -i bank-portfolio-postgres psql -U bank -d bank -v ON_ERROR_STOP=0 < db/32_ai_call_log.sql
+#    db/32 전에 쌓인 행에 원문 저장 원칙을 소급 적용(회원 원문 비우기 · 데모·관리자 원문 가리기). 지울 수 없는 작업이라 DB 백업 뒤 한 번만:
+docker exec -it bank-portfolio-backend python -m app.scripts.purge_ai_call_text --backfill --dry-run   # 건수만
+docker exec -it bank-portfolio-backend python -m app.scripts.purge_ai_call_text --backfill
 # 3) 서버 실행
 docker compose up -d --build backend
 #    frontend-admin 은 package.json 이 바뀌었으면(이번엔 mermaid 추가) 이미지를 다시 빌드한 뒤 -V 로 띄웁니다.
@@ -646,6 +669,9 @@ docker compose exec backend python -m app.scripts.eval_chat_paths compare /app/d
 | `ROUTER_LLM_FALLBACK` | 근거 부족으로 끝난 질문만 LLM 으로 다시 분류 (기본 0 = 꺼짐 → 전환 전과 같은 동작) |
 | `ROUTER_LLM_TIMEOUT_SEC` | 라우터 LLM 분류 타임아웃 (기본 5초) |
 | `AGENT_TRACE_ENABLED` | 실행 기록 켜기 (기본 1) |
+| `AI_CALL_TEXT_RETENTION_DAYS` | AI 호출 기록 원문 보관 일수 (기본 30). 숫자는 계속 남음 |
+| `AI_CALL_TEXT_MAX_BYTES` | 호출당 원문 상한 (기본 65536 바이트) |
+| `OPENINFERENCE_HIDE_INPUTS` / `OPENINFERENCE_HIDE_OUTPUTS` | Phoenix 로 프롬프트·출력 원문을 보내지 않음 (기본 true). 로컬에서 원문을 보려면 false |
 
 ---
 

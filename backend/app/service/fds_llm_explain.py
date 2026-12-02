@@ -35,7 +35,6 @@ _SYSTEM_PROMPT = (
 
 def _build_user_prompt(
     *,
-    customer_name: str,
     tx_time: datetime,
     amount_krw: int,
     counterpart_masked: str | None,
@@ -55,7 +54,6 @@ def _build_user_prompt(
     z = rule_features.get("zscore")
     avg = personal_avg or rule_features.get("avg") or 0
     body = [
-        f"고객: {customer_name}",
         (
             f"평소 평균 거래액: {int(avg):,}원" if avg else "평소 거래 표본 부족"
         ),
@@ -71,9 +69,14 @@ def _build_user_prompt(
     return "\n".join(body)
 
 
+def _owner_of(customer_no: int | None) -> str:
+    from ..agents.user_models import user_type_of
+
+    return user_type_of(customer_no, "USER") if customer_no is not None else "member"
+
+
 async def explain(
     *,
-    customer_name: str,
     tx_time: datetime,
     amount_krw: int,
     counterpart_masked: str | None,
@@ -82,8 +85,14 @@ async def explain(
     rule_features: dict[str, Any],
     ml_anomaly: float,
     personal_avg: float | None = None,
+    customer_no: int | None = None,
+    customer_name: str | None = None,
 ) -> str:
     """LLM 자연어 설명 생성. 실패 시 룰 desc 슬래시 결합으로 fallback.
+
+    고객 실명은 외부 LLM 에 보내지 않는다(설명에 필요 없음, 2026-12-02 공통 작업 8). customer_name 은
+    예전 호출과의 호환용으로만 받고 쓰지 않는다. customer_no 로 내용 주인(데모·회원)을 정해
+    회원이면 호출 기록에 원문 없이 숫자·구조만 남긴다.
 
     이상거래 설명 에이전트(fds_explain_agent) — 노드 1개 그래프로 실행:
     도구 get_rule_descriptions(규칙 코드 → 사람 설명) → LLM 1회 → 실패하면 규칙 설명을 이어 붙임.
@@ -99,7 +108,6 @@ async def explain(
     async def _run(_inp: dict) -> dict:
         descs = await call_tool("fds_explain_agent", "get_rule_descriptions", {"fired_rules": list(fired_rules)})
         user_prompt = _build_user_prompt(
-            customer_name=customer_name,
             tx_time=tx_time,
             amount_krw=amount_krw,
             counterpart_masked=counterpart_masked,
@@ -127,5 +135,6 @@ async def explain(
         entry="fds", agent_id="fds_explain_agent", fn=_run,
         inputs={"summary": f"이상거래 설명 — 규칙 {len(fired_rules)}건, 이상 정도 {ml_anomaly:.2f}"},
         outcome_of=lambda r: ("ok", "explained") if r["llm"] else ("error", "fallback_rules"),
+        content_owner=_owner_of(customer_no),
     )
     return out["text"]

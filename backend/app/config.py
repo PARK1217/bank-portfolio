@@ -29,6 +29,9 @@ class Settings(BaseSettings):
     ROUTER_LLM_FALLBACK: bool = False
     ROUTER_LLM_TIMEOUT_SEC: float = 5.0  # 켰을 때 라우터 LLM 분류에만 쓰는 짧은 타임아웃
     AGENT_TRACE_ENABLED: bool = True   # False 면 실행 기록(AI_AGENT_RUN/STEP)을 남기지 않음
+    # AI 호출 기록(AI_LLM_CALL_LOG) — 데모·관리자·자동 작업의 가린 원문 보관 일수, 호출당 원문 상한(바이트)
+    AI_CALL_TEXT_RETENTION_DAYS: int = 30
+    AI_CALL_TEXT_MAX_BYTES: int = 65536
     LLM_PRICE_PATH: str = ""
     USD_KRW_RATE: float | None = None  # ECOS 를 못 받을 때 쓰는 고정 환율. 이것도 없으면 화면은 달러로 표시
 

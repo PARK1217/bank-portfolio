@@ -9,6 +9,7 @@
 - 기록: TraceCallbackHandler 가 호출마다 STEP(kind=llm) 을 남기고 usage_metadata 를 그대로, 비용은 달러로 적는다.
 - 하루 비용 상한(AI_DAILY_BUDGET_USD)에 닿으면 부르지 않고 BudgetReached.
 - 시험 호출(check_model): 가장 짧은 출력으로 키·크레딧·모델 이름을 확인, 결과는 10분 기억(화면을 열 때마다 돈이 나가지 않게).
+- AI 호출 기록: 시도마다 CallRecord 1건(실패·빈 답·2순위 대체 포함) → agents/calllog.py (원문은 주인 정책대로).
 """
 
 from __future__ import annotations
@@ -28,10 +29,10 @@ from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_openai import ChatOpenAI
 
 from ..config import settings
-from . import budget
+from . import budget, calllog
 from .config import model_level
 from .model_settings import CHAIN_LEVELS, PROVIDERS, model_chains
-from .tracing import TraceCallbackHandler, current_trace
+from .tracing import TraceCallbackHandler, cost_usd, current_trace
 
 log = structlog.get_logger("agents.llm")
 
@@ -118,6 +119,7 @@ class LLMResult:
     latency_ms: int
     attempts: list[dict] = field(default_factory=list)
     step_id: object | None = None
+    record: object | None = None   # calllog.CallRecord — 챗봇이 질문·근거 칸을 더 채운다
 
 
 def _text_of(msg) -> str:
@@ -150,12 +152,16 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
     if trace is not None:
         trace.count_step(agent_id)
     attempts: list[dict] = []
-    for provider, model in models_for(agent_id, requested):
+    for rank, (provider, model) in enumerate(models_for(agent_id, requested), start=1):
         cb = TraceCallbackHandler(trace, agent_id, parent) if trace is not None else None
-        chat = build_chat_model(provider, model, max_tokens=max_tokens, timeout=timeout).with_config(
+        base = build_chat_model(provider, model, max_tokens=max_tokens, timeout=timeout)
+        chat = base.with_config(
             metadata={"agent_provider": provider, "agent_model": model, "agent_id": agent_id},
             run_name=f"llm.{provider}",  # 이름에 "agent" 가 있으면 Phoenix 가 LLM 이 아니라 AGENT 로 분류함
         )
+        rec = calllog.CallRecord(
+            agent_id=agent_id, provider=provider, model=model, rank=rank, system=system, user=user,
+            settings=_settings_of(base, max_tokens, timeout, requested is not None))
         t0 = time.perf_counter()
         try:
             msg = await chat.ainvoke(
@@ -164,30 +170,56 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
             )
         except Exception as e:
             ms = int((time.perf_counter() - t0) * 1000)
+            kind = classify_error(e)
             attempts.append({"provider": provider, "model": model, "ok": False, "ms": ms,
-                             "kind": classify_error(e), "error": _clean(f"{type(e).__name__}: {e}")[:160]})
+                             "kind": kind, "error": _clean(f"{type(e).__name__}: {e}")[:160]})
             log.warning("llm_call_failed", agent_id=agent_id, provider=provider, model=model,
-                        error=type(e).__name__, kind=attempts[-1]["kind"])
+                        error=type(e).__name__, kind=kind)
+            rec.status, rec.error_kind, rec.latency_ms = "ERROR", calllog.ERROR_CODE.get(kind, "error"), ms
+            rec.error_message = f"{type(e).__name__}: {e}"
+            rec.step_id = cb.last_step.step_id if cb and cb.last_step else None
+            await calllog.record(rec)
             continue
         ms = int((time.perf_counter() - t0) * 1000)
         text = _text_of(msg).strip()
         usage = getattr(msg, "usage_metadata", None) or {}
+        details = usage.get("input_token_details") or {}
         attempts.append({"provider": provider, "model": model, "ok": bool(text), "ms": ms})
+        rec.latency_ms, rec.output = ms, text
+        rec.input_tokens, rec.output_tokens = usage.get("input_tokens"), usage.get("output_tokens")
+        rec.cache_read_tokens, rec.cache_write_tokens = details.get("cache_read"), details.get("cache_creation")
+        rec.cost_usd = cost_usd(provider, model, rec.input_tokens, rec.output_tokens)
+        rec.step_id = cb.last_step.step_id if cb and cb.last_step else None
         if not text:
             if cb and cb.last_step is not None:
                 cb.last_step.error = "빈 답"
+            rec.status, rec.error_kind = "EMPTY", "empty"
+            await calllog.record(rec)
             continue
+        await calllog.record(rec)
         log.info("llm_call", agent_id=agent_id, provider=provider, model=model,
                  prompt_tokens=usage.get("input_tokens"), completion_tokens=usage.get("output_tokens"))
         return LLMResult(
             text=text, provider=provider, model=model,
             prompt_tokens=usage.get("input_tokens"), completion_tokens=usage.get("output_tokens"),
             latency_ms=ms, attempts=attempts,
-            step_id=cb.last_step.step_id if cb and cb.last_step else None,
+            step_id=cb.last_step.step_id if cb and cb.last_step else None, record=rec,
         )
     if raise_on_fail:
         raise ModelFailed(attempts)
     return None
+
+
+def _settings_of(chat, requested_max_tokens: int, timeout: float | None, user_choice: bool) -> dict:
+    """실제로 보낸 설정. temperature 는 보내지 않는다(None = 미전송)."""
+    return {
+        "max_tokens": getattr(chat, "max_tokens", None),
+        "requested_max_tokens": requested_max_tokens,
+        "reasoning_effort": getattr(chat, "reasoning_effort", None),
+        "temperature": None,
+        "timeout_s": timeout or TIMEOUT_SEC,
+        "user_choice": user_choice,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -208,6 +240,7 @@ CHECK_REASON = {
 }
 
 _check_cache: dict[tuple[str, str], dict] = {}
+_CHECK_PROMPT = "ok 라고만 답해."
 _KEY_PAT = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|sk-ant-[A-Za-z0-9_\-]{6,}|Bearer\s+\S+)")
 
 
@@ -254,27 +287,38 @@ async def check_model(provider: str, model: str, *, force: bool = False) -> dict
     if not force and (hit := cached_check(provider, model)):
         return hit
 
-    def done(kind: str, **extra) -> dict:
+    async def done(kind: str, output: str | None = None, usage: dict | None = None, **extra) -> dict:
         r = {"provider": provider, "model": model, "ok": kind == "ok", "kind": kind,
              "reason": CHECK_REASON[kind], "checked_at": datetime.now().isoformat(timespec="seconds"), **extra}
         if kind != "no_key":  # 키 문제는 서버 설정이라 기억하지 않음(넣고 바로 다시 확인할 수 있게)
             _check_cache[(provider, model)] = {**r, "_ts": time.time()}
+            # AI 호출 기록 — 시험 호출도 한 줄(정해진 문구라 원문 저장, 실행 기록·비용 상한과는 별개)
+            await calllog.write_alone(calllog.CallRecord(
+                agent_id="model_check", provider=provider, model=model, rank=None, system=None,
+                user=_CHECK_PROMPT, output=output, latency_ms=extra.get("latency_ms"),
+                input_tokens=(usage or {}).get("input_tokens"), output_tokens=(usage or {}).get("output_tokens"),
+                cost_usd=cost_usd(provider, model, (usage or {}).get("input_tokens"), (usage or {}).get("output_tokens")),
+                status="OK" if kind == "ok" else ("EMPTY" if kind == "empty" else "ERROR"),
+                error_kind=None if kind == "ok" else calllog.ERROR_CODE.get(kind, "error"),
+                error_message=extra.get("detail"), settings={"max_tokens": 16, "timeout_s": CHECK_TIMEOUT_SEC}))
         return r
 
     if provider not in PROVIDERS:
         raise ValueError(f"모르는 제공사: {provider}")
     if not has_key(provider):
-        return done("no_key")
+        return await done("no_key")
     t0 = time.perf_counter()
     try:
         msg = await asyncio.wait_for(
             build_chat_model(provider, model, max_tokens=16, timeout=CHECK_TIMEOUT_SEC).ainvoke(
-                [HumanMessage(content="ok 라고만 답해.")]),
+                [HumanMessage(content=_CHECK_PROMPT)]),
             timeout=CHECK_TIMEOUT_SEC + 5)
     except Exception as e:
-        return done(classify_error(e), detail=_clean(str(e))[:200], latency_ms=int((time.perf_counter() - t0) * 1000))
+        return await done(classify_error(e), detail=_clean(str(e))[:200],
+                          latency_ms=int((time.perf_counter() - t0) * 1000))
     ms = int((time.perf_counter() - t0) * 1000)
-    return done("ok" if _text_of(msg).strip() else "empty", latency_ms=ms)
+    text = _text_of(msg).strip()
+    return await done("ok" if text else "empty", output=text, usage=getattr(msg, "usage_metadata", None), latency_ms=ms)
 
 
 def clear_check_cache() -> None:

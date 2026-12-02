@@ -11,7 +11,7 @@
 ## 브랜치·배포
 - 에이전트 전환 작업 브랜치는 `dev`(워크트리). 단계마다 커밋
 - push·PR·배포·main 병합은 하지 않음 (사용자가 직접). 라이브 데모(daon.chobihome.site)는 main 에서 돈다
-- 라이브 DB 에 `db/30_agent_trace.sql` 을 먼저 적용해야 실행 기록이 켜짐(안 해도 동작은 같음)
+- 라이브 DB 에 `db/30_agent_trace.sql` 을 먼저 적용해야 실행 기록이 켜짐(안 해도 동작은 같음). AI 호출 기록은 `db/32_ai_call_log.sql`
 
 ## 절대 지킬 것
 - `.env` 값 출력·커밋 금지. 새 변수는 `backend/.env.example` 에 이름만
@@ -22,6 +22,7 @@
 - 도구는 `readonly_conn()` 으로만 DB 에 닿는다(쓰기 SQL·`execute(` 금지)
 - 챗봇 응답 문구·tier·intent 를 바꾸면 `tests/test_chat_send_paths.py` 와 `scripts/eval_chat_paths.py compare` 로 확인
 - 실제 고객·금융 데이터는 기록하지 않음. 실행 기록에는 가린 200자 요약만(`agents/tracing.py summarize`)
+- AI 호출 기록(`agents/calllog.py`): 데모·관리자·자동 작업만 가린 원문 30일, 회원 내용이 든 호출은 숫자·구조만. 새 AI 작업은 `run_single(content_owner=...)` 로 내용 주인을 넘길 것. 원문은 ADMIN 만 열람
 
 ## 명령어
 - 테스트(도커): `docker run --rm -v <repo>/backend:/src -w /src <백엔드 이미지> sh -c "pip install -r requirements-dev.txt && python -m pytest -q"`

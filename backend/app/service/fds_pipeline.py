@@ -177,7 +177,7 @@ async def evaluate_transaction(
 
     # LLM 호출은 트랜잭션 밖에서 (latency 길어도 conn lock 안 잡도록)
     llm_text = await llm_explain(
-        customer_name=tx["PARTY_NAME"] or f"고객 #{ctx.customer_no}",
+        customer_no=ctx.customer_no,  # 내용 주인(데모·회원) 판단용. 실명은 LLM 에 보내지 않음
         tx_time=tx_dt,
         amount_krw=amount_krw,
         counterpart_masked=counterpart_masked,

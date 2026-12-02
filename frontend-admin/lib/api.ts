@@ -1555,3 +1555,125 @@ export interface ChatModelsResponse {
   models: ChatModelRef[];
   budget_reached: boolean;
 }
+
+
+// ---------------------------------------------------------------------------
+// AI 호출 기록 (/api/admin/ai-calls) — LLM 시도 1건 = 1줄 (실패·2순위 대체 포함)
+// 원문은 데모·관리자·자동 작업 호출에만(가림, 30일), 회원 호출은 숫자·구조만. 원문 열람은 ADMIN 만.
+// ---------------------------------------------------------------------------
+
+export type AiOwnerType = "admin" | "member" | "demo" | "system";
+
+export interface AiCallItem {
+  llm_call_id: number;
+  called_at: string;
+  agent_id: string | null;
+  purpose_cd: string | null;
+  owner_type: AiOwnerType | null;
+  provider: string | null;
+  model: string | null;
+  model_rank: number | null;
+  fallback: boolean;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cache_read_tokens: number | null;
+  cost_usd: number | null;
+  latency_ms: number | null;
+  status: string | null;
+  error_kind: string | null;
+  cache_hit: boolean;
+  run_id: string | null;
+  entry: string | null;
+  user_type: string | null;
+  raw_text: boolean;
+  truncated: boolean;
+  text_purged: boolean;
+  auto: boolean;
+}
+
+export interface AiCallListResponse {
+  enabled: boolean;
+  items: AiCallItem[];
+  total: number;
+  fx: FxRate | null;
+  facets: { agents: string[]; models: string[] };
+}
+
+export interface AiCallSibling {
+  llm_call_id: number;
+  called_at: string;
+  agent_id: string | null;
+  provider: string | null;
+  model: string | null;
+  model_rank: number | null;
+  status: string | null;
+  error_kind: string | null;
+  latency_ms: number | null;
+  cache_hit: boolean;
+}
+
+export interface AiCallDetail extends AiCallItem {
+  trace_id: string;
+  audience_cd: string | null;
+  settings: Record<string, unknown> | null;
+  system_prompt: { hash: string | null; text: string | null; first_seen: string | null; last_seen: string | null; uses: number } | null;
+  user_prompt: string | null;
+  raw_question: string | null;
+  rewritten_query: string | null;
+  response_text: string | null;
+  output_json: unknown;
+  tool_calls: unknown;
+  text_shape: Record<string, unknown> | null;
+  retrieved_context: LlmRetrievedChunk[] | null;
+  error_message: string | null;
+  cache_write_tokens: number | null;
+  step_id: string | null;
+  run: {
+    run_id: string; entry: string | null; route: string | null; outcome: string | null; status: string | null;
+    user_type: string | null; started_at: string | null; parent_run_id: string | null;
+  } | null;
+  siblings: AiCallSibling[];
+  tools: { name: string; agent_id: string | null; input: string | null; output: string | null; latency_ms: number | null; error: string | null }[];
+  evaluation: (RagEvalScores & { evaluated_at: string | null }) | null;
+  raw_reason: "purged" | "member" | "no_permission" | "none" | null;
+  raw_hidden: boolean;
+  fx: FxRate | null;
+}
+
+export interface AiJobRun {
+  run_id: string;
+  started_at: string;
+  finished_at: string | null;
+  event_at: string | null;
+  status: string | null;
+  outcome: string | null;
+  error: string | null;
+  calls: number;
+  failed_calls: number;
+  cost_usd: number | null;
+  duration_ms: number | null;
+}
+
+export interface AiJob {
+  key: string;
+  name: string;
+  entry: string | null;
+  trigger: string;
+  calls: number;
+  calls_ok: number;
+  calls_fallback: number;
+  cost_usd: number | null;
+  input_tokens: number;
+  output_tokens: number;
+  error_kinds: { kind: string; count: number }[];
+  runs: { total: number; ok: number; failed: number; outcomes: { outcome: string | null; count: number }[] } | null;
+  recent: AiJobRun[];
+  recent_calls?: { llm_call_id: number; called_at: string; provider: string | null; model: string | null; status: string | null; error_kind: string | null; latency_ms: number | null }[];
+}
+
+export interface AiJobsResponse {
+  enabled: boolean;
+  days?: number;
+  jobs: AiJob[];
+  fx: FxRate | null;
+}
