@@ -268,3 +268,34 @@ def test_settings_view_checks_whole_catalog(settings_client, fake_llm):
     assert kinds["claude-haiku-5-5"] == "no_key"  # 이 테스트는 Anthropic 키 없음
     for lv in body["levels"]:
         assert lv["saved"] is None and lv["effective"][0]["model"] == "gpt-6-luna"
+
+
+def test_customer_api_has_no_token_or_cost_fields(db, tokens, three_models, fake_llm):
+    """고객 화면 응답에는 토큰 수·비용(달러·원)·사용액이 없다 — 관리자 화면에서만 본다. 쓴 모델 이름은 남긴다."""
+    from app.api import chatbot as api
+
+    app = FastAPI()
+    app.include_router(api.router, prefix="/api")
+    app.dependency_overrides[current_customer] = lambda: CurrentCustomer(
+        customer_no=DEMO, email="demo@example.test", grade_cd=None, status_cd="ACTIVE", name=None)
+    app.dependency_overrides[get_token_service] = lambda: tokens
+    c = TestClient(app)
+    db.search_rows = list(TERMS_ROWS)
+    sent = c.post("/api/chatbot/messages", json={"message": "예금자보호 한도가 얼마인가요", "model": CHEAP}).json()
+    models = c.get("/api/chatbot/models").json()
+
+    def keys(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                yield k
+                yield from keys(v)
+        elif isinstance(o, list):
+            for v in o:
+                yield from keys(v)
+
+    banned = ("token", "cost", "usd", "krw", "spent", "limit", "price")
+    found = [k for k in keys({"sent": sent, "models": models})
+             if any(b in k.lower() for b in banned) and k != "doc_token"]
+    assert found == []
+    assert sent["assistant_message"]["model_used"]["label"] == "빠른 답 · gpt-6-luna"
+    assert set(models) == {"models", "budget_reached"}  # 상한 금액·사용액은 내려주지 않음(닿았는지만)
