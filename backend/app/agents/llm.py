@@ -218,7 +218,8 @@ def classify_error(err: BaseException) -> str:
     text = f"{type(err).__name__} {getattr(err, 'code', '')} {body or ''} {err}".lower()
     if isinstance(err, (asyncio.TimeoutError, TimeoutError)) or re.search(r"timed? ?out|timeout", text):
         return "timeout"
-    if re.search(r"insufficient_quota|credit balance|billing|balance is too low|quota", text):
+    if re.search(r"insufficient_quota|credit balance|no credits|credits? remaining|out of credits|billing|"
+                 r"balance is too low|quota", text):
         return "credit"
     if status in (401, 403) or re.search(r"authentication|invalid.{0,20}(api.?)?key|permission", text):
         return "auth"

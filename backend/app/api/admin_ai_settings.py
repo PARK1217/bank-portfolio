@@ -73,11 +73,18 @@ async def get_settings(admin: CurrentAdmin = Depends(require_admin)) -> dict:
         effective = [{"provider": p, "model": m, "label": f"{PROVIDER_LABEL[p]} {m}"} for p, m in models_for(probe)]
         levels.append({"level": lv, "label": ms.LEVEL_LABEL[lv], "agents": agents.get(lv, []),
                        "saved": (ms.model_chains().get(lv) or None), "effective": effective})
-    pairs = list(dict.fromkeys((e["provider"], e["model"]) for lv in levels for e in lv["effective"][:2]))
+    # 단가표의 모든 모델도 같이 시험 — 크레딧이 없는 모델(예: 이 키로 gpt-6.2-sol)이 고르기 전부터 「사용 불가」로 보이게.
+    # 키 없는 회사는 호출 없이 바로 no_key. 결과는 10분 기억이라 화면을 다시 열어도 다시 부르지 않는다.
+    catalog = _catalog()
+    pairs = list(dict.fromkeys(
+        [(e["provider"], e["model"]) for lv in levels for e in lv["effective"][:2]]
+        + [(c["provider"], c["model"]) for c in catalog]))
     results = dict(zip(pairs, await asyncio.gather(*(check_model(p, m) for p, m in pairs))))
     for lv in levels:
         for e in lv["effective"][:2]:
             e["check"] = results[(e["provider"], e["model"])]
+    for c in catalog:
+        c["check"] = results[(c["provider"], c["model"])]
     info = ms.info()
     return {
         "providers": [{"provider": p, "label": PROVIDER_LABEL[p], "has_key": has_key(p),
@@ -86,7 +93,7 @@ async def get_settings(admin: CurrentAdmin = Depends(require_admin)) -> dict:
         "user_models": [{**m, "label": f"{PROVIDER_LABEL[m['provider']]} {m['model']}",
                          "demo_allowed": is_cheap(m["provider"], m["model"]),
                          "check": cached_check(m["provider"], m["model"])} for m in ms.user_models()],
-        "catalog": _catalog(),
+        "catalog": catalog,
         "updated_at": info["updated_at"], "updated_by": info["updated_by"],
         "can_save": _can_save(admin) and info["can_save_table"],
         "save_blocked_reason": None if _can_save(admin) else "AI_SETTINGS_ADMINS 에 없는 계정이라 보기만 됩니다",

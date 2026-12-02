@@ -247,3 +247,24 @@ async def test_fx_ecos_failure_does_not_leak_key(db, monkeypatch, capsys):
     assert r["rate"] == 1400.0
     out = capsys.readouterr()
     assert "ECOSSECRET123" not in out.out + out.err
+
+
+def test_settings_view_checks_whole_catalog(settings_client, fake_llm):
+    """크레딧 없는 모델은 고르기 전부터 「크레딧(잔액) 부족」으로 보인다. 기본 순서는 두 종류 모두 luna → haiku."""
+    c, _, _ = settings_client
+
+    class _NoCredit(Exception):
+        status_code = 429
+
+    def answer(system, user, provider, model):
+        if model == "gpt-6.2-sol":
+            raise _NoCredit("Error code: 429 - You have no credits remaining.")
+        return "ok"
+
+    fake_llm.answer = answer
+    body = c.get("/api/admin/ai-settings").json()
+    kinds = {m["model"]: m["check"]["kind"] for m in body["catalog"]}
+    assert kinds["gpt-6.2-sol"] == "credit" and kinds["gpt-6-luna"] == "ok"
+    assert kinds["claude-haiku-5-5"] == "no_key"  # 이 테스트는 Anthropic 키 없음
+    for lv in body["levels"]:
+        assert lv["saved"] is None and lv["effective"][0]["model"] == "gpt-6-luna"
