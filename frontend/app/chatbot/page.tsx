@@ -54,6 +54,23 @@ interface ChatMessageItem {
   // follow_up_questions 는 "이어서 물어볼 만한 질문" 이 아니라 선택 옵션으로 렌더.
   intent?: "DISAMBIGUATE" | string | null;
   created_at: string;
+  // 실제로 답한 모델(LLM 이 답을 만든 경우만). 고객 화면 이름 「빠른 답 · gpt-6-luna」
+  model_used?: ChatModelRef | null;
+  // 답이 안 나왔을 때 「다른 모델로 다시 물어보기」 후보 (이미 실패한 모델은 빠져 있음)
+  retry_models?: ChatModelRef[];
+  // 오늘 데모 AI 사용 한도에 닿아 LLM 답을 만들지 않음
+  budget_reached?: boolean;
+}
+
+interface ChatModelRef {
+  provider: string;
+  model: string;
+  label: string | null;
+}
+
+interface ChatModelsResponse {
+  models: ChatModelRef[];
+  budget_reached: boolean;
 }
 
 interface ChatSuggestionItem {
@@ -133,6 +150,22 @@ function ChatScreen() {
   // 종료된 세션 집합 — sessionStorage(키 ENDED_KEY) 와 mirror. 새 세션 시작하면 자연스럽게 해제.
   const [endedSessions, setEndedSessions] = useState<Set<number>>(new Set());
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  // 「답변 모델: 자동 ▾」 칩 — 관리자가 허용한 싼 모델만 서버가 내려 준다. null = 자동
+  const [models, setModels] = useState<ChatModelRef[]>([]);
+  const [chosen, setChosen] = useState<ChatModelRef | null>(null);
+  const [budgetReached, setBudgetReached] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await api.get<ChatModelsResponse>("/api/chatbot/models");
+        setModels(r.models);
+        setBudgetReached(r.budget_reached);
+      } catch {
+        setModels([]); // 칩 없이 자동으로만
+      }
+    })();
+  }, []);
 
   // 종료된 세션 마스터 — sessionStorage 에서 초기 로드
   useEffect(() => {
@@ -226,7 +259,7 @@ function ChatScreen() {
     }
   }, [messages]);
 
-  async function send(textOverride?: string) {
+  async function send(textOverride?: string, model: ChatModelRef | null = chosen) {
     const text = (textOverride || input).trim();
     if (!text || sending || isEnded) return;
     setSending(true);
@@ -248,8 +281,10 @@ function ChatScreen() {
       const res = await api.post<ChatSendResponse>("/api/chatbot/messages", {
         session_id: sessionId,
         message: text,
+        model: model ? { provider: model.provider, model: model.model } : null,
       });
       if (res.session_id !== sessionId) setSessionId(res.session_id);
+      if (res.assistant_message.budget_reached) setBudgetReached(true);
       setMessages((m) => {
         // optimistic 제거 + 서버 응답의 user_message + assistant_message 추가
         const without = m.filter((x) => x.message_id !== optimistic.message_id);
@@ -354,6 +389,12 @@ function ChatScreen() {
               feedback={feedbackGiven[m.message_id]}
               onFeedback={sendFeedback}
               onFollowUp={(q) => void send(q)}
+              onRetry={(model) => {
+                // 이 답 바로 앞의 내 질문을 고른 모델로 다시 보낸다
+                const idx = messages.findIndex((x) => x.message_id === m.message_id);
+                const q = messages.slice(0, idx).reverse().find((x) => x.role_cd === "USER");
+                if (q) void send(q.content, model);
+              }}
               sending={sending}
               sessionId={sessionId}
             />
@@ -381,13 +422,45 @@ function ChatScreen() {
           </button>
         </div>
       ) : (
-        <ChatInputForm
-          input={input}
-          setInput={setInput}
-          onKeyDown={onKeyDown}
-          send={send}
-          sending={sending}
-        />
+        <>
+          {models.length > 0 || budgetReached ? (
+            <div className="flex flex-wrap items-center gap-2 pb-2 text-xs">
+              {models.length > 0 ? (
+                <label className="inline-flex items-center gap-1 rounded-full border bg-card px-2 py-1">
+                  <span className="text-muted-foreground">답변 모델:</span>
+                  <select
+                    className="bg-transparent text-xs focus:outline-none"
+                    value={chosen ? `${chosen.provider}|${chosen.model}` : ""}
+                    onChange={(e) =>
+                      setChosen(models.find((x) => `${x.provider}|${x.model}` === e.target.value) ?? null)
+                    }
+                    disabled={sending}
+                    aria-label="답변 모델 선택"
+                  >
+                    <option value="">자동</option>
+                    {models.map((x) => (
+                      <option key={`${x.provider}|${x.model}`} value={`${x.provider}|${x.model}`}>
+                        {x.label ?? x.model}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              {budgetReached ? (
+                <span className="rounded-full bg-warning/15 px-2 py-1 text-warning">
+                  오늘 데모 AI 사용 한도에 닿았어요. FAQ·약관 안내는 계속 됩니다.
+                </span>
+              ) : null}
+            </div>
+          ) : null}
+          <ChatInputForm
+            input={input}
+            setInput={setInput}
+            onKeyDown={onKeyDown}
+            send={() => send()}
+            sending={sending}
+          />
+        </>
       )}
     </div>
   );
@@ -604,6 +677,7 @@ function MessageBubble({
   feedback,
   onFeedback,
   onFollowUp,
+  onRetry,
   sending,
   sessionId,
 }: {
@@ -611,6 +685,7 @@ function MessageBubble({
   feedback?: number;
   onFeedback: (id: number, rating: 1 | 5) => void;
   onFollowUp: (q: string) => void;
+  onRetry: (model: ChatModelRef) => void;
   sending: boolean;
   sessionId: number | null;
 }) {
@@ -669,6 +744,22 @@ function MessageBubble({
             {isDisambiguate || isRefusal ? null : (
               <AssistantMeta msg={msg} feedback={feedback} onFeedback={onFeedback} />
             )}
+            {msg.retry_models && msg.retry_models.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-1 px-1 text-xs">
+                <span className="text-muted-foreground">다른 모델로 다시 물어보기:</span>
+                {msg.retry_models.map((r) => (
+                  <button
+                    key={`${r.provider}|${r.model}`}
+                    type="button"
+                    disabled={sending}
+                    onClick={() => onRetry(r)}
+                    className="rounded-full border border-input bg-background px-2 py-0.5 hover:bg-accent disabled:opacity-50"
+                  >
+                    {r.label ?? r.model}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             {needsHandoff ? <HandoffCard sessionId={sessionId} /> : null}
             {msg.actions && msg.actions.length > 0 ? (
               <ChatActions items={msg.actions} disabled={sending} />
@@ -824,6 +915,9 @@ function AssistantMeta({
           <span className={cn("rounded-full px-2 py-0.5 text-[10px]", tier.color)}>{tier.label}</span>
         ) : null}
         {conf ? <span className={conf.color}>{conf.label}</span> : null}
+        {msg.model_used?.label ? (
+          <span className="text-[10px] text-muted-foreground">{msg.model_used.label}</span>
+        ) : null}
 
         {/* 피드백 — 같은 메시지에 토글 변경 가능, 👎는 코멘트 prompt */}
         <span className="ml-auto inline-flex items-center gap-1 text-muted-foreground">

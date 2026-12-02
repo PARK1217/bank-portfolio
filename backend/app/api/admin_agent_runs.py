@@ -5,6 +5,7 @@
 엔드포인트
 - GET /api/admin/agent-runs                요청 목록 (최근 순, 경로·상태·결과·토큰·비용)
 - GET /api/admin/agent-runs/usage?days=1|7|30   에이전트별·모델별 토큰·비용 합계
+- GET /api/admin/agent-runs/costs               오늘·이번 달 비용(달러), 모델·기능·사용자 구분별, 상한 대비, 환율
 - GET /api/admin/agent-runs/graph[?run_id=]     그래프 mermaid (run_id 가 있으면 지나간 노드 강조)
 - GET /api/admin/agent-runs/{run_id}       실행 1건 + 단계 + 이어진 실행(답변 평가) + 연결된 LLM 호출 id
 """
@@ -40,6 +41,12 @@ async def usage_route(
     days: int = Query(7, ge=1, le=90),
 ) -> dict:
     return await svc.usage(days)
+
+
+@router.get("/costs")
+async def costs_route(admin: CurrentAdmin = Depends(require_admin)) -> dict:
+    """비용 화면 — 오늘·이번 달 합계(달러·원), 모델별·기능별·사용자 구분별, 데모 하루 상한 대비, ECOS 환율 기준일."""
+    return await svc.costs()
 
 
 @router.get("/graph")

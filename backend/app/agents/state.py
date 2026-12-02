@@ -12,6 +12,8 @@ class ChatState(TypedDict, total=False):
     audience: str            # USER | ADMIN
     session_id: int
     tokens: Any              # TokenService (doc_token 발급용 — 도구가 아니라 정해진 코드에서만 씀)
+    requested: tuple[str, str] | None  # 사용자가 고른 모델 (제공사, 모델). None 이면 자동(관리자 1순위)
+    user_type: str           # admin | member | demo
 
     # 라우팅
     rule_route: str | None   # 규칙으로 정한 경로 (clarify | product_agent | incident_agent | faq_agent)

@@ -84,5 +84,9 @@ def test_run_row_mapping():
          "ENTRY": "chat", "USER_REF": "CUSTOMER:****99", "AUDIENCE_CD": "USER", "SESSION_ID": 1,
          "REQUEST_SUMMARY": "q", "ROUTE": "faq_agent", "STATUS": "ok", "OUTCOME": "vector_llm",
          "TOTAL_INPUT_TOKENS": 10, "TOTAL_OUTPUT_TOKENS": 5, "TOTAL_COST_KRW": None, "ERROR": None}
-    out = agent_runs._run(r)
+    out = agent_runs._run(r)  # db/31 전 행: 달러·사용자 구분 칸이 없어도 None
+    assert out["cost_usd"] is None and out["user_type"] is None and out["requested_model"] is None
+    r2 = {**r, "TOTAL_COST_USD": 0.0012, "USER_TYPE": "demo", "REQUESTED_MODEL": "openai:gpt-6-luna"}
+    out2 = agent_runs._run(r2)
+    assert out2["cost_usd"] == 0.0012 and out2["user_type"] == "demo" and out2["requested_model"] == "openai:gpt-6-luna"
     assert out["cost_krw"] is None and out["duration_ms"] == 0 and out["route"] == "faq_agent"

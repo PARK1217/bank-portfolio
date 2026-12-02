@@ -31,6 +31,7 @@ from .config import max_steps, price_table
 log = structlog.get_logger("agents.tracing")
 
 _SCHEMA_OK: bool | None = None  # None=아직 확인 안 함
+_SCHEMA_V2: bool = False         # db/31: COST_USD·USER_TYPE·REQUESTED_MODEL 컬럼이 있으면 True
 
 
 def trace_enabled() -> bool:
@@ -50,12 +51,31 @@ async def check_schema(pool) -> bool:
                 "  (table_name = 'AI_LLM_CALL_LOG' AND column_name = 'RUN_ID'))"
             )
         _SCHEMA_OK = int(n or 0) == 3
+        async with pool.acquire() as conn:
+            n2 = await conn.fetchval(
+                "SELECT count(*) FROM information_schema.columns "
+                "WHERE table_schema = 'public' AND ("
+                "  (table_name = 'AI_AGENT_RUN' AND column_name IN ('TOTAL_COST_USD','USER_TYPE','REQUESTED_MODEL')) OR "
+                "  (table_name = 'AI_AGENT_STEP' AND column_name = 'COST_USD'))"
+            )
+        set_schema_v2(int(n2 or 0) == 4)
     except Exception:
         log.exception("agent_trace_schema_check_failed")
         _SCHEMA_OK = False
     if not _SCHEMA_OK:
         log.error("agent_trace_disabled", reason="db/30_agent_trace.sql 미적용 — 실행 기록만 끄고 기존 기능은 그대로 동작")
+    elif not _SCHEMA_V2:
+        log.error("agent_trace_usd_disabled", reason="db/31_ai_settings.sql 미적용 — 달러 비용·사용자 구분 없이 기록")
     return bool(_SCHEMA_OK)
+
+
+def set_schema_v2(value: bool) -> None:
+    global _SCHEMA_V2
+    _SCHEMA_V2 = bool(value)
+
+
+def schema_v2() -> bool:
+    return _SCHEMA_V2
 
 
 def set_schema_ok(value: bool | None) -> None:
@@ -97,17 +117,20 @@ def summarize(value: Any, limit: int = 200) -> str | None:
 # 비용
 # ---------------------------------------------------------------------------
 
-def cost_krw(provider: str | None, model: str | None, in_tok: int | None, out_tok: int | None) -> Decimal | None:
-    """토큰 × 단가(100만 토큰당 달러) × USD_KRW_RATE. 단가·환율·토큰 중 하나라도 없으면 None."""
-    rate = settings.USD_KRW_RATE
-    if rate is None or in_tok is None or out_tok is None or not provider or not model:
+def price_of(provider: str | None, model: str | None) -> dict:
+    return ((price_table().get("models") or {}).get(provider or "") or {}).get(model or "") or {}
+
+
+def cost_usd(provider: str | None, model: str | None, in_tok: int | None, out_tok: int | None) -> Decimal | None:
+    """토큰 × 단가(100만 토큰당 달러). 단가·토큰 중 하나라도 없으면 None("단가 없음"). 원화는 화면에서 ECOS 환율로."""
+    if in_tok is None or out_tok is None or not provider or not model:
         return None
-    entry = ((price_table().get("models") or {}).get(provider) or {}).get(model) or {}
+    entry = price_of(provider, model)
     pin, pout = entry.get("input"), entry.get("output")
     if pin is None or pout is None:
         return None
     usd = (Decimal(str(pin)) * in_tok + Decimal(str(pout)) * out_tok) / Decimal(1_000_000)
-    return (usd * Decimal(str(rate))).quantize(Decimal("0.0001"))
+    return usd.quantize(Decimal("0.00000001"))
 
 
 # ---------------------------------------------------------------------------
@@ -132,7 +155,7 @@ class Step:
     output_summary: str | None = None
     input_tokens: int | None = None
     output_tokens: int | None = None
-    cost_krw: Decimal | None = None
+    cost_usd: Decimal | None = None
     latency_ms: int | None = None
     started_at: datetime = field(default_factory=datetime.now)
     error: str | None = None
@@ -154,6 +177,8 @@ class Trace:
     audience: str | None = None
     session_id: int | None = None
     parent_run_id: uuid.UUID | None = None
+    user_type: str | None = None          # admin | member | demo | system
+    requested_model: str | None = None    # 사용자가 고른 모델 "제공사:모델" (자동이면 None)
     run_id: uuid.UUID = field(default_factory=uuid.uuid4)
     started_at: datetime = field(default_factory=datetime.now)
     steps: list[Step] = field(default_factory=list)
@@ -213,13 +238,13 @@ class Trace:
         return sum(s.output_tokens or 0 for s in self.steps if s.kind == "llm")
 
     @property
-    def total_cost_krw(self) -> Decimal | None:
+    def total_cost_usd(self) -> Decimal | None:
         llm = [s for s in self.steps if s.kind == "llm" and (s.input_tokens or s.output_tokens)]
         if not llm:
             return Decimal("0")
-        if any(s.cost_krw is None for s in llm):
-            return None  # 단가 확인 필요
-        return sum((s.cost_krw for s in llm), Decimal("0"))
+        if any(s.cost_usd is None for s in llm):
+            return None  # 단가 없음
+        return sum((s.cost_usd for s in llm), Decimal("0"))
 
     def close(self, *, status: str, outcome: str | None, route: str | None = None, error: str | None = None) -> None:
         self.status, self.outcome = status, outcome
@@ -233,30 +258,32 @@ class Trace:
         """같은 연결에서 RUN 1행 + STEP 여러 행. 호출하는 쪽이 SAVEPOINT 로 감싼다."""
         if not trace_enabled():
             return False
-        await conn.execute(
-            'INSERT INTO public."AI_AGENT_RUN" ('
-            '  "RUN_ID", "PARENT_RUN_ID", "STARTED_AT", "FINISHED_AT", "ENTRY", "USER_REF", "AUDIENCE_CD", '
-            '  "SESSION_ID", "REQUEST_SUMMARY", "ROUTE", "STATUS", "OUTCOME", '
-            '  "TOTAL_INPUT_TOKENS", "TOTAL_OUTPUT_TOKENS", "TOTAL_COST_KRW", "ERROR"'
-            ") VALUES ($1,$2,$3,now(),$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
-            self.run_id, self.parent_run_id, self.started_at, self.entry, self.user_ref, self.audience,
-            self.session_id, summarize(self.request), self.route, self.status, self.outcome,
-            self.total_input_tokens, self.total_output_tokens, self.total_cost_krw, self.error,
-        )
+        v2 = _SCHEMA_V2  # db/31 이 없으면 전과 같은 컬럼만 (원화 비용 컬럼은 더 쓰지 않음 → NULL)
+        run_cols = ('"RUN_ID", "PARENT_RUN_ID", "STARTED_AT", "FINISHED_AT", "ENTRY", "USER_REF", "AUDIENCE_CD", '
+                    '"SESSION_ID", "REQUEST_SUMMARY", "ROUTE", "STATUS", "OUTCOME", '
+                    '"TOTAL_INPUT_TOKENS", "TOTAL_OUTPUT_TOKENS", "ERROR"')
+        run_args = [self.run_id, self.parent_run_id, self.started_at, self.entry, self.user_ref, self.audience,
+                    self.session_id, summarize(self.request), self.route, self.status, self.outcome,
+                    self.total_input_tokens, self.total_output_tokens, self.error]
+        if v2:
+            run_cols += ', "TOTAL_COST_USD", "USER_TYPE", "REQUESTED_MODEL"'
+            run_args += [self.total_cost_usd, self.user_type, self.requested_model]
+        ph = ["$1", "$2", "$3", "now()"] + [f"${i}" for i in range(4, len(run_args) + 1)]
+        await conn.execute(f'INSERT INTO public."AI_AGENT_RUN" ({run_cols}) VALUES ({",".join(ph)})', *run_args)
         if self.steps:
-            await conn.executemany(
-                'INSERT INTO public."AI_AGENT_STEP" ('
-                '  "STEP_ID", "RUN_ID", "PARENT_STEP_ID", "SEQ", "KIND", "NAME", "AGENT_ID", "PROVIDER", "MODEL", '
-                '  "INPUT_SUMMARY", "OUTPUT_SUMMARY", "INPUT_TOKENS", "OUTPUT_TOKENS", "COST_KRW", "LATENCY_MS", '
-                '  "STARTED_AT", "ERROR"'
-                ") VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)",
-                [
-                    (s.step_id, self.run_id, s.parent_step_id, s.seq, s.kind, s.name, s.agent_id, s.provider,
-                     s.model, s.input_summary, s.output_summary, s.input_tokens, s.output_tokens, s.cost_krw,
-                     s.latency_ms, s.started_at, s.error)
-                    for s in self.steps
-                ],
-            )
+            step_cols = ('"STEP_ID", "RUN_ID", "PARENT_STEP_ID", "SEQ", "KIND", "NAME", "AGENT_ID", "PROVIDER", "MODEL", '
+                         '"INPUT_SUMMARY", "OUTPUT_SUMMARY", "INPUT_TOKENS", "OUTPUT_TOKENS", "LATENCY_MS", '
+                         '"STARTED_AT", "ERROR"')
+            rows = [
+                [s.step_id, self.run_id, s.parent_step_id, s.seq, s.kind, s.name, s.agent_id, s.provider,
+                 s.model, s.input_summary, s.output_summary, s.input_tokens, s.output_tokens,
+                 s.latency_ms, s.started_at, s.error] + ([s.cost_usd] if v2 else [])
+                for s in self.steps
+            ]
+            if v2:
+                step_cols += ', "COST_USD"'
+            phs = ",".join(f"${i}" for i in range(1, len(rows[0]) + 1))
+            await conn.executemany(f'INSERT INTO public."AI_AGENT_STEP" ({step_cols}) VALUES ({phs})', rows)
         return True
 
     async def persist_alone(self, pool) -> bool:
@@ -346,7 +373,11 @@ class TraceCallbackHandler(AsyncCallbackHandler):
             st.output_tokens = usage.get("output_tokens")
         if model_name and not st.model:
             st.model = model_name
-        st.cost_krw = cost_krw(st.provider, st.model, st.input_tokens, st.output_tokens)
+        st.cost_usd = cost_usd(st.provider, st.model, st.input_tokens, st.output_tokens)
+        if st.cost_usd is not None:
+            from .budget import add_spent
+
+            add_spent(st.cost_usd)
         st.done(text)
 
     async def on_llm_error(self, error, *, run_id, **kw):

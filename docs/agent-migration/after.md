@@ -86,10 +86,43 @@
 ## 7. 남은 일
 
 1. **LLM 경로 지연 재측정** — Groq 하루 토큰 한도가 풀린 뒤 `llm_before_2`/`llm_after_2` 짝을 다시 잰다(측정 중엔 답변 평가를 끄거나 `--pace` 를 늘림).
-2. **환율 `USD_KRW_RATE`** — 1차 출처를 확인해 `.env` 와 `llm_prices.yaml`(`usd_krw_rate_source`·`checked_at`)에 채우면 비용(원)이 보인다. HF 단가도 미확인(null).
-3. **Mistral 결제 미설정(402)·HF 크레딧(402)** — 대체 체인 2·3순위가 지금은 응답하지 않는다. Groq 만 살아 있다.
+2. ~~환율 `USD_KRW_RATE`~~ — 2026-12-02 해결: 비용은 달러로 저장, 원화는 한국은행 ECOS 매매기준율(기준일 표시). 8장.
+3. ~~Mistral·HF 402~~ — 2026-12-02 제공사를 OpenAI·Anthropic 두 개로 바꿈. 8장.
 4. **라이브 DB 에 `db/30_agent_trace.sql` 적용** — 적용 전에는 실행 기록만 꺼진다(README "실행 방법"). 라이브의 기본 모델도 같은 문제(종료된 모델)일 가능성이 높다.
 5. **이상거래 설명의 고객 실명** — 시드 고객은 가상 페르소나(`05_persona_seed.sql` P-001~005 + 회귀 계정 홍길동)지만, 라이브에는 회원가입이 있어 방문자가 넣은 이름이 외부 LLM 으로 갈 수 있다 → 가명화(예: "고객님") 검토.
 6. **`ROUTER_LLM_FALLBACK`** — 기본 꺼짐. 켜기 전에 라우터 대표 질문(R16·R17·R19 같은 부분 신호 사례)으로 LLM 분류 정확도를 재고 켠다.
 7. **GitHub Actions 실제 실행** — push 뒤 확인.
 8. **로컬 `bank` DB 와 라이브 DB** — 이번 검증은 로컬 DB 복원본(격리 스택)에서만 했다. 메인 스택·라이브는 건드리지 않았다.
+
+## 8. AI 키 정리 · 모델 선택 · 비용 상한 (2026-12-02)
+
+공통 작업 7(`07-model-selection.md`). 키를 OpenAI·Anthropic 두 개로 맞추고, 모델은 관리자가 화면에서 고르게 했다.
+
+| 항목 | 전 | 후 |
+|---|---|---|
+| 제공사 | Groq → Mistral → HF (`LLM_PROVIDER`, `AGENT_MODEL_*`) | OpenAI · Anthropic 두 키만. Groq·Mistral·HF 호출·패키지 삭제 |
+| 모델 순서 | .env (재시작 필요) | 작업 종류(일반 답변·빠른 응답)별 1·2순위를 관리자 화면에서 → `AI_APP_SETTING`, 다음 요청부터 적용 |
+| 기본 모델 | Groq `openai/gpt-oss-20b` | OpenAI `gpt-6-luna` → Anthropic `claude-haiku-5-5` (둘 다 입력 $0.10/100만) |
+| 답변 평가 모델 | balanced | fast (답마다 4번 부르므로) |
+| 키 상태 | 로그로만 | 시험 호출로 사용 가능·키 없음·키 틀림·크레딧 없음·모델 없음·요청 한도·시간 초과 (10분 기억) |
+| 사용자 모델 선택 | 없음 | 「답변 모델: 자동 ▾」 칩(고객·관리자). 고객은 입력 $0.5/100만 이하만. 고르면 그 모델 하나만, 실패하면 「다른 모델로 다시 물어보기」 |
+| 비용 | 원화(환율 미확인 → NULL) | 달러 저장(`COST_USD`), 원화는 ECOS 환율 + 기준일. 오늘·이번 달, 모델·기능·사용자 구분별 |
+| 비용 상한 | 없음 | `AI_DAILY_BUDGET_USD` (라이브 $1). 챗봇·백그라운드 전부 묶음. 닿으면 LLM 없이 안내 |
+| 모델 설정 저장 권한 | - | `AI_SETTINGS_ADMINS` 사번만 (공개 데모 관리자 계정은 보기만) |
+| 임베딩 | 로컬 `jhgan/ko-sroberta-multitask` | 그대로 (OpenAI 로 옮기지 않음 — 저장된 벡터 다시 만들 필요 없음) |
+
+### 확인한 것 (로컬, 실제 키)
+
+- 테스트 160건 통과(실제 PG 포함). 새 테스트: 비용 합계 = 실행 기록 합, 허용 안 된 모델 403, 시험 결과 종류, 응답에 키 없음, 1순위 실패 → 2순위, 상한 도달 안내, 환율 대체 순서, 저장 권한 403, effort 를 지원하는 모델에만 보냄.
+- 로컬 DB 복사본(`bank_agentcheck`)에 붙인 확인용 서버에서 실제 키로:
+  - 시험 호출: `gpt-6-luna`·`claude-haiku-5-5`·`claude-sonnet-5-5` 사용 가능, `gpt-6.2-sol` 은 **크레딧 없음**(OpenAI 429 "no credits remaining") — 이 키의 계정 상태. 저장 화면이 이 모델을 막았다.
+  - 관리자 도우미: 1순위로 저장한 `claude-haiku-5-5` 가 답함, 칩으로 `claude-sonnet-5-5` 를 고르면 그 모델이 답하고 답 아래에 실제 이름 표시. 답변 평가는 `gpt-6-luna`(fast).
+  - 고객 API(데모 계정): 칩 목록은 싼 모델 2개(「빠른 답 · gpt-6-luna」, 「꼼꼼한 답 · claude-haiku-5-5」), `claude-sonnet-5-5` 요청은 403, 고른 모델로 답.
+  - 비용 카드: 오늘 $0.0074 = 9.82원(ECOS 1,324.7원, 기준일 2026-12-02). 모델별 합 = 전체 = 하루 상한 사용액.
+- 고객 화면(3001)은 타입 검사만 했고 브라우저로 열어 보지는 않았다(워크트리에 node_modules 없음). 관리자 화면은 빌드·브라우저 확인.
+
+### 남은 일
+
+1. 라이브: `db/31_ai_settings.sql` 적용, 운영 `.env` 에서 `GROQ_API_KEY`·`MISTRAL_API_KEY`·`HUGGINGFACE_API_KEY`·`LLM_PROVIDER` 줄 삭제(백업 뒤), `OPENAI_API_KEY`·`ANTHROPIC_API_KEY`·`ECOS_API_KEY`·`AI_SETTINGS_ADMINS` 추가. 새 이미지(langchain-anthropic) 빌드.
+2. `AI_SETTINGS_ADMINS` 에 넣을 비공개 직원 계정을 만든다(공개 데모 계정 ADMIN001 은 넣지 않음).
+3. OpenAI 계정 크레딧 — `gpt-6.2-sol` 이 크레딧 없음으로 실패한다. 싼 모델만 쓸 거면 그대로 둬도 된다.

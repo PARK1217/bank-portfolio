@@ -299,6 +299,7 @@ async def chat_send(
     session_id: int | None,
     tokens: TokenService,
     audience: str = "USER",
+    model: dict | None = None,
 ) -> dict:
     """audience='USER' (고객 페이지) 또는 'ADMIN' (관리자 콘솔).
 
@@ -306,6 +307,12 @@ async def chat_send(
     audience='ADMIN' → AUDIENCE_CD IN ('USER','ADMIN','BOTH') 전부 + 직원 SOP 톤 system prompt
     customer_no 는 ADMIN 호출의 경우 employee_no 매핑이라 의미가 다르지만, 동일 컬럼 재활용.
     """
+    # 사용자가 고른 답변 모델 — 관리자가 허용한 것만(고객 화면은 싼 모델만). 허용 안 된 모델이면 저장 전에 거절.
+    from ..agents.user_models import resolve, user_type_of
+
+    user_type = user_type_of(customer_no, audience)
+    requested = resolve(model, user_type)  # PermissionError → API 403
+
     # Phoenix RAG 트리(RETRIEVER → LLM)는 LangChain 자동 계측이 그린다 (observability.py).
     pool = get_pool()
 
@@ -355,7 +362,7 @@ async def chat_send(
 
     assistant_msg = await run_chat(
         customer_no=customer_no, message=message, audience=audience,
-        session_id=session_id, tokens=tokens,
+        session_id=session_id, tokens=tokens, requested=requested, user_type=user_type,
     )
     return {"session_id": session_id, "user_message": user_msg, "assistant_message": assistant_msg}
 

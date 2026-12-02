@@ -27,10 +27,10 @@ def test_langchain_instrumentation_emits_llm_span_with_tokens():
     try:
         model = GenericFakeChatModel(messages=iter([AIMessage(
             content="hi", usage_metadata={"input_tokens": 3, "output_tokens": 2, "total_tokens": 5})]))
-        model.with_config(run_name="llm.groq").invoke("hello")
+        model.with_config(run_name="llm.openai").invoke("hello")
     finally:
         inst.uninstrument()
     spans = {s.name: dict(s.attributes) for s in exporter.get_finished_spans()}
-    attrs = spans["llm.groq"]
+    attrs = spans["llm.openai"]
     assert attrs["openinference.span.kind"] == "LLM"
     assert attrs["llm.token_count.prompt"] == 3 and attrs["llm.token_count.completion"] == 2

@@ -15,7 +15,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 class FakeChatModel(BaseChatModel):
     owner: Any = None          # tests.conftest.FakeLLM
-    provider: str = "groq"
+    provider: str = "openai"
     model_name: str = "fake-model"
 
     @property

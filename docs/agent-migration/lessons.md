@@ -56,6 +56,14 @@ Interface Hub 파일럿 다음으로 다온뱅크 챗봇을 "기능별 에이전
 13. **라이브 배포 뒤 관리자 화면 전체가 500.** frontend-admin 이미지는 mermaid 를 넣어 새로 빌드했지만, compose 가 `/app/node_modules` 를 익명 볼륨으로 붙여
     `docker compose up` 으로 다시 만든 컨테이너가 옛 node_modules(mermaid 없음)를 물려받았다. `up -d -V`(익명 볼륨 새로 만들기)로 해결.
     배포 확인 항목에 백엔드만 넣고 관리자 화면을 실제로 열어 보지 않아 사흘 뒤에야 알았다.
+14. **요청 안에서 처음 import 하면 서버 전체가 멈춘다.** 제공사 패키지(`langchain_openai`·`langchain_anthropic`)를 함수 안에서 불러오게 뒀더니,
+    첫 요청이 import 에 20~40초를 쓰는 동안 이벤트 루프가 막혀 토큰 갱신 같은 다른 요청까지 44초를 기다렸다. 모듈 맨 위에서 불러오게 바꿔 시작할 때 한 번만 쓰게 했다.
+15. **생각 수준(effort)은 모델마다 받는 값이 다르다.** `claude-haiku-5-5` 는 effort 를 받지 않는다(LangChain 모델 정보 `reasoning_effort_levels` 가 없음).
+    모두에게 보내면 400 이 난다. 모델 정보에 그 값이 있을 때만 보내고, 요청 본문을 실제로 만들어 보는 테스트를 넣었다.
+16. **"키가 있다"와 "쓸 수 있다"는 다르다.** 같은 OpenAI 키로 `gpt-6-luna` 는 되고 `gpt-6.2-sol` 은 429 "no credits remaining" 이었다.
+    429 를 요청 한도로만 보면 틀린다 — 본문에 credit·quota·billing 이 있으면 크레딧 부족으로 먼저 분류한다.
+17. **첫 질문은 임베딩 모델을 불러오느라 4분 걸렸다(로컬 콜드 스타트).** 관리자 화면 프록시가 먼저 끊어 500 을 보였지만 답은 정상으로 저장됐다.
+    라이브는 HF 캐시를 컨테이너에 미리 넣어 두므로 같은 문제는 없지만, 로컬 확인 때는 첫 요청을 한 번 미리 보내 두는 게 낫다.
 12. **테스트 끝에 남은 백그라운드 task.** 답변 평가 `create_task` 가 루프 종료 뒤 contextvar reset 에서 `ValueError` 를 냈다. 테스트에서는 평가 task 를 기록만 하게 바꾸고, `use_trace` 의 reset 을 감쌌다.
 
 ## 3. 기준 문서(AGENT_STANDARD.md · templates)에 고칠 점

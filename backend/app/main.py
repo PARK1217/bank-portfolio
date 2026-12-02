@@ -24,6 +24,7 @@ from .api.admin_chatbot import router as admin_chatbot_router
 from .api.admin_faq_draft import router as admin_faq_draft_router
 from .api.admin_observability import router as admin_observability_router
 from .api.admin_agent_runs import router as admin_agent_runs_router
+from .api.admin_ai_settings import router as admin_ai_settings_router
 from .api.admin_overdue import router as admin_overdue_router
 from .api.admin_product import router as admin_product_router
 from .api.admin_terms import router as admin_terms_router
@@ -73,6 +74,10 @@ async def lifespan(app: FastAPI):
     from .db import get_pool as _get_pool
 
     await check_schema(_get_pool())
+    # 관리자 AI 모델 설정(db/31 AI_APP_SETTING) — 없으면 기본 순서(OpenAI → Anthropic)
+    from .agents import model_settings as _model_settings
+
+    await _model_settings.load(_get_pool())
     # 단기 토큰 저장소 — 개발 단계는 In-Memory. 운영은 RedisTokenStore 로 교체.
     app.state.token_service = TokenService(InMemoryTokenStore())
     # 챗봇 RAG 코퍼스 (FAQ + 약관) in-memory 로드 — `/app/data` 마운트 또는 docker cp 필요.
@@ -294,6 +299,7 @@ api.include_router(admin_auto_transfer_router)
 api.include_router(admin_audit_router)
 api.include_router(admin_observability_router)
 api.include_router(admin_agent_runs_router)
+api.include_router(admin_ai_settings_router)
 api.include_router(admin_faq_draft_router)
 api.include_router(admin_health_router)
 api.include_router(admin_notice_router)

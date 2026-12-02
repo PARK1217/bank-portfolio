@@ -3,6 +3,8 @@
 ## 에이전트 구조
 - 기준 문서: `D:\agent-prompt\agent-standard\AGENT_STANDARD.md` — 에이전트 구조를 고칠 때 먼저 읽고 그대로 따릅니다.
 - 구성: `backend/config/agents.yaml`(에이전트·도구·끝내는 기준·max_steps·forbidden_tools), 단가 `backend/config/llm_prices.yaml`
+- LLM 키는 OpenAI·Anthropic 두 개만. 작업 종류별 1·2순위·사용자 모델은 관리자 화면(AI 모델) → `AI_APP_SETTING`(db/31). 저장은 `AI_SETTINGS_ADMINS` 사번만
+- 비용은 달러(`COST_USD`)로 저장, 원화는 ECOS 환율로 화면에서. 하루 상한 `AI_DAILY_BUDGET_USD`
 - 그래프는 `backend/app/agents/graph.py` 한 파일. 노드는 `nodes.py`, 라우터 규칙은 `router.py`, 도구는 `tools.py`(읽기 전용만)
 - 전환 기록: `docs/agent-migration/before.md`, `after.md`, `lessons.md`
 
@@ -26,7 +28,7 @@
   - PG 읽기 전용 검사까지: `-e TEST_PG_DSN=postgresql://bank:bank1234@<pg>:5432/bank`
 - 검색 평가: `docker compose exec backend python -m app.scripts.eval_rag`
 - 경로 평가: `docker compose exec backend python -m app.scripts.eval_chat_paths run --out /app/data/eval/paths.jsonl --pace 40`
-  (Groq 무료 한도 분당 8,000토큰·하루 1,000요청 — `--pace` 로 LLM 경로 뒤에 쉼)
+  (LLM 은 OpenAI·Anthropic 유료 키 — 하루 상한 `AI_DAILY_BUDGET_USD` 에 걸리지 않게 `--pace` 로 쉬고, 실행 전 오늘 사용액 확인)
 - 비교: `python -m app.scripts.eval_chat_paths compare A.jsonl B.jsonl`
 - 관리자 화면: `cd frontend-admin && npx tsc --noEmit && npm run build`
 

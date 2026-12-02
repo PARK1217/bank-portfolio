@@ -12,12 +12,14 @@
 from __future__ import annotations
 
 import structlog
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..schema.chatbot import (
     ChatAction,
     ChatFeedbackRequest,
     ChatMessageItem,
+    ChatModelRef,
+    ChatModelsResponse,
     ChatSendRequest,
     ChatSendResponse,
     ChatSourceRef,
@@ -46,6 +48,9 @@ def _to_msg(m: dict) -> ChatMessageItem:
         created_at=m["created_at"],
         route=m.get("route"),
         run_id=m.get("run_id"),
+        model_used=ChatModelRef(**m["model_used"]) if m.get("model_used") else None,
+        retry_models=[ChatModelRef(**r) for r in (m.get("retry_models") or [])],
+        budget_reached=bool(m.get("budget_reached")),
     )
 
 
@@ -67,13 +72,18 @@ async def send_message(
     tokens: TokenService = Depends(get_token_service),
 ) -> ChatSendResponse:
     pseudo_customer_no = _employee_session_id(admin.employee_no)
-    result = await chat_send(
-        customer_no=pseudo_customer_no,
-        message=req.message,
-        session_id=req.session_id,
-        tokens=tokens,
-        audience="ADMIN",
-    )
+    try:
+        result = await chat_send(
+            customer_no=pseudo_customer_no,
+            message=req.message,
+            session_id=req.session_id,
+            tokens=tokens,
+            audience="ADMIN",
+            model=req.model.model_dump() if req.model else None,
+        )
+    except PermissionError:
+        raise HTTPException(status_code=403, detail={"code": "E_MODEL_NOT_ALLOWED",
+                                                     "message": "고를 수 없는 답변 모델입니다."})
     asst = result["assistant_message"]
     # 감사로그 AFTER_JSON 채움 — 미들웨어가 적재
     request.state.audit_after = {
@@ -97,6 +107,17 @@ async def send_message(
         user_message=_to_msg(result["user_message"]),
         assistant_message=_to_msg(result["assistant_message"]),
     )
+
+
+@router.get("/models", response_model=ChatModelsResponse)
+async def get_admin_chat_models(admin: CurrentAdmin = Depends(require_admin)) -> ChatModelsResponse:
+    """AI 업무 도우미 「답변 모델: 자동 ▾」 칩 — 관리자가 허용한 모델 전부(실제 이름)."""
+    from ..agents import budget
+    from ..agents.user_models import allowed
+    from ..db import get_pool
+
+    st = await budget.status(get_pool())
+    return ChatModelsResponse(models=[ChatModelRef(**m) for m in allowed("admin")], budget_reached=st["reached"])
 
 
 @router.get("/sessions")

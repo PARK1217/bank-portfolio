@@ -74,13 +74,15 @@ def user_ref(customer_no: int, audience: str) -> str:
     return f"{who}:****{str(customer_no)[-2:]}"
 
 
-async def run_chat(*, customer_no: int, message: str, audience: str, session_id: int, tokens) -> dict:
+async def run_chat(*, customer_no: int, message: str, audience: str, session_id: int, tokens,
+                   requested: tuple[str, str] | None = None, user_type: str = "member") -> dict:
     trace = Trace(entry="chat", request=message, user_ref=user_ref(customer_no, audience),
-                  audience=audience, session_id=session_id)
+                  audience=audience, session_id=session_id, user_type=user_type,
+                  requested_model=f"{requested[0]}:{requested[1]}" if requested else None)
     with use_trace(trace):
         out = await chat_graph().ainvoke(
             {"customer_no": customer_no, "message": message, "audience": audience,
-             "session_id": session_id, "tokens": tokens},
+             "session_id": session_id, "tokens": tokens, "requested": requested, "user_type": user_type},
             config={"recursion_limit": settings.AGENT_RECURSION_LIMIT, "run_name": "chatbot",
                     "metadata": {"session.id": session_id, "rbac.audience": audience}},
         )
@@ -112,12 +114,12 @@ def _single_graph(agent_id: str, fn: Callable[[dict], Awaitable[Any]]):
 
 async def run_single(*, entry: str, agent_id: str, fn: Callable[[dict], Awaitable[Any]], inputs: dict,
                      outcome_of: Callable[[Any], tuple[str, str]], parent_run_id=None, user_ref: str | None = None,
-                     audience: str | None = None) -> Any:
+                     audience: str | None = None, user_type: str = "system") -> Any:
     """기능 에이전트 1개를 그래프로 실행하고 실행 기록을 따로 저장한다(실패해도 결과에는 영향 없음)."""
     from ..db import get_pool
 
     trace = Trace(entry=entry, request=inputs.get("summary"), parent_run_id=parent_run_id,
-                  user_ref=user_ref, audience=audience)
+                  user_ref=user_ref, audience=audience, user_type=user_type)
     with use_trace(trace):
         try:
             out = await _single_graph(agent_id, fn).ainvoke(

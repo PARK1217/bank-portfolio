@@ -25,6 +25,7 @@ import {
 } from "@/lib/api";
 import { fmtDateTime, fmtNumber } from "@/lib/utils";
 import { AgentRunsSection } from "./agent-runs";
+import { AiCostsSection } from "./ai-costs";
 
 
 // 환경별 Phoenix host. 로컬 docker-compose 가 6006 포트로 노출.
@@ -299,6 +300,8 @@ export default function ObservabilityPage() {
       </Card>
 
       {/* 에이전트 실행 흐름 — AI_AGENT_RUN / AI_AGENT_STEP */}
+      <AiCostsSection />
+
       <AgentRunsSection />
 
       {/* Phoenix iframe — 기존 카드 보존 */}

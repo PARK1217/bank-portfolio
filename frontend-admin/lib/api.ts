@@ -119,6 +119,8 @@ export const api = {
     request<T>(path, { ...opts, method: "POST", body }),
   patch: <T = unknown>(path: string, body?: unknown, opts?: Omit<FetchOptions, "method" | "body">) =>
     request<T>(path, { ...opts, method: "PATCH", body }),
+  put: <T = unknown>(path: string, body?: unknown, opts?: Omit<FetchOptions, "method" | "body">) =>
+    request<T>(path, { ...opts, method: "PUT", body }),
   delete: <T = unknown>(path: string, opts?: Omit<FetchOptions, "method" | "body">) =>
     request<T>(path, { ...opts, method: "DELETE" }),
 };
@@ -1373,8 +1375,12 @@ export interface AgentRun {
   outcome: string | null;
   input_tokens: number;
   output_tokens: number;
-  /** null = 단가·환율 확인 필요 */
-  cost_krw: number | null;
+  /** 달러. null = 단가 없음(단가표에 없는 모델) 또는 db/31 적용 전 기록 */
+  cost_usd: number | null;
+  /** admin | member | demo | system (db/31 적용 전 기록은 null) */
+  user_type: string | null;
+  /** 사용자가 고른 모델 "제공사:모델" (자동이면 null) */
+  requested_model: string | null;
   error: string | null;
 }
 
@@ -1391,7 +1397,7 @@ export interface AgentStep {
   output_summary: string | null;
   input_tokens: number | null;
   output_tokens: number | null;
-  cost_krw: number | null;
+  cost_usd: number | null;
   latency_ms: number | null;
   started_at: string;
   error: string | null;
@@ -1417,18 +1423,135 @@ export interface AgentUsageItem {
   failed: number;
   input_tokens: number;
   output_tokens: number;
-  cost_krw: number | null;
+  cost_usd: number | null;
   cost_unknown_calls: number;
 }
 
 export interface AgentUsageResponse {
   days: number;
   items: AgentUsageItem[];
-  totals: { runs: number; input_tokens: number; output_tokens: number; cost_krw: number | null; cost_unknown_calls: number } | null;
+  totals: { runs: number; input_tokens: number; output_tokens: number; cost_usd: number | null; cost_unknown_calls: number } | null;
   trace_enabled: boolean;
 }
 
 export interface AgentGraphResponse {
   mermaid: string;
   visited: string[];
+}
+
+
+// ---------------------------------------------------------------------------
+// AI 비용 (/api/admin/agent-runs/costs) — 달러 저장, 원화는 ECOS 환율로 화면에서 계산
+// ---------------------------------------------------------------------------
+
+export interface AiBudgetStatus {
+  /** 하루 상한(달러). null = 상한 없음 */
+  limit_usd: number | null;
+  spent_usd: number;
+  reached: boolean;
+}
+
+export interface FxRate {
+  rate: number;
+  /** 환율 기준일 YYYYMMDD. .env 고정값이면 null */
+  date: string | null;
+  source: string;
+}
+
+export interface CostBucket {
+  key: string | null;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  cost_unknown_calls: number;
+}
+
+export interface CostPeriod {
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cost_usd: number | null;
+  cost_unknown_calls: number;
+  by_model: CostBucket[];
+  by_agent: CostBucket[];
+  by_user_type: CostBucket[];
+}
+
+export interface AgentCostsResponse {
+  trace_enabled: boolean;
+  /** db/31 적용 여부(달러 비용 칸) */
+  usd_enabled: boolean;
+  fx: FxRate | null;
+  budget: AiBudgetStatus;
+  periods: { today?: CostPeriod; month?: CostPeriod };
+}
+
+
+// ---------------------------------------------------------------------------
+// AI 모델 설정 (/api/admin/ai-settings)
+// ---------------------------------------------------------------------------
+
+export type AiProvider = "openai" | "anthropic";
+export type ChainLevel = "balanced" | "fast";
+
+export interface ModelRef {
+  provider: AiProvider;
+  model: string;
+}
+
+export type ModelCheckKind = "ok" | "no_key" | "auth" | "credit" | "not_found" | "rate_limit" | "timeout" | "empty" | "error";
+
+export interface ModelCheck extends ModelRef {
+  ok: boolean;
+  kind: ModelCheckKind;
+  reason: string;
+  checked_at: string;
+  latency_ms?: number;
+  detail?: string;
+}
+
+export interface AiSettingsLevel {
+  level: ChainLevel;
+  label: string;
+  agents: { id: string; name: string }[];
+  saved: ModelRef[] | null;
+  effective: (ModelRef & { label: string; check?: ModelCheck })[];
+}
+
+export interface AiCatalogItem extends ModelRef {
+  label: string;
+  user_label: string | null;
+  input_per_1m_usd: number | null;
+  output_per_1m_usd: number | null;
+  status: string | null;
+  demo_allowed: boolean;
+  check: ModelCheck | null;
+}
+
+export interface AiSettingsResponse {
+  providers: { provider: AiProvider; label: string; has_key: boolean; default_model: string }[];
+  levels: AiSettingsLevel[];
+  user_models: (ModelRef & { label: string; demo_allowed: boolean; check: ModelCheck | null })[];
+  catalog: AiCatalogItem[];
+  updated_at: string | null;
+  updated_by: string | null;
+  can_save: boolean;
+  save_blocked_reason: string | null;
+  table_ready: boolean;
+  budget: AiBudgetStatus;
+}
+
+
+// ---------------------------------------------------------------------------
+// AI 업무 도우미 답변 모델 칩 (/api/admin/chatbot/models)
+// ---------------------------------------------------------------------------
+
+export interface ChatModelRef extends ModelRef {
+  label: string;
+}
+
+export interface ChatModelsResponse {
+  models: ChatModelRef[];
+  budget_reached: boolean;
 }

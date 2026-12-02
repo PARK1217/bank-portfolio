@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 # ----------------------------------------------------------------------
@@ -26,7 +26,16 @@ class ChatAction(BaseModel):
     kind: str = Field("primary", description="primary 강조 / secondary 보조")
 
 
+class ChatModelRef(BaseModel):
+    """답변 모델 — 사용자가 고르거나(요청) 실제로 쓴(응답) 모델."""
+    provider: str = Field(..., description="openai / anthropic")
+    model: str = Field(..., max_length=100)
+    label: str | None = Field(None, description="화면 표시 이름(고객: '빠른 답 · gpt-6-luna', 관리자: 'OpenAI gpt-6-luna')")
+
+
 class ChatMessageItem(BaseModel):
+    model_config = ConfigDict(protected_namespaces=())  # model_used 필드
+
     message_id: int
     role_cd: str = Field(..., description="USER / ASSISTANT")
     content: str
@@ -52,11 +61,17 @@ class ChatMessageItem(BaseModel):
         None, description="이 답을 만든 경로(pre_guard / clarify / faq_agent / product_agent / incident_agent). 새 응답에만"
     )
     run_id: str | None = Field(None, description="실행 기록 AI_AGENT_RUN.RUN_ID (기록이 꺼져 있으면 None)")
+    model_used: ChatModelRef | None = Field(None, description="이 답을 쓴 LLM (LLM 을 안 쓴 답이면 None)")
+    retry_models: list[ChatModelRef] = Field(
+        default_factory=list, description="AI 답이 안 나왔을 때 「다른 모델로 다시 물어보기」 버튼 (관리자가 허용한 모델만)"
+    )
+    budget_reached: bool = Field(False, description="오늘 데모 AI 사용 한도에 닿아 LLM 없이 안내한 답")
 
 
 class ChatSendRequest(BaseModel):
     session_id: int | None = Field(None, description="None = 신규 세션 시작")
     message: str = Field(..., min_length=1, max_length=2000)
+    model: ChatModelRef | None = Field(None, description="답변 모델. None = 자동(관리자 1순위). 허용 목록에 없으면 403")
 
 
 class ChatSendResponse(BaseModel):
@@ -176,3 +191,9 @@ class ChatSuggestionItem(BaseModel):
 
 class ChatSuggestionsResponse(BaseModel):
     items: list[ChatSuggestionItem]
+
+
+class ChatModelsResponse(BaseModel):
+    """「답변 모델: 자동 ▾」 칩 목록 + 오늘 데모 한도 상태."""
+    models: list[ChatModelRef]
+    budget_reached: bool = False

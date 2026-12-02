@@ -161,10 +161,15 @@ def fake_llm(monkeypatch):
     from app.config import settings
 
     fl = FakeLLM()
-    monkeypatch.setattr(settings, "GROQ_API_KEY", "test-key")
-    monkeypatch.setattr(settings, "MISTRAL_API_KEY", "")
-    monkeypatch.setattr(settings, "HUGGINGFACE_API_KEY", "")
-    monkeypatch.setattr(settings, "LLM_PROVIDER", "groq")
+    monkeypatch.setattr(settings, "OPENAI_API_KEY", "test-key")
+    monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "")
+    monkeypatch.setattr(settings, "AI_DAILY_BUDGET_USD", None)
+    from app.agents import budget, model_settings
+    from app.agents.llm import clear_check_cache
+
+    budget.reset_for_test(0)
+    model_settings.set_for_test(None, [], table_ready=True)
+    clear_check_cache()
 
     try:
         import app.agents.llm as agent_llm  # 전환 후: LangChain 채팅 모델을 가짜로

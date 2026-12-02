@@ -3,7 +3,7 @@
 은행 서비스에서 흔히 보는 화면들을 한 번씩 다 만들어 본 풀스택 포트폴리오입니다.
 계좌 이체, 자동이체, 대출 신청, 적금 가입, 의심거래 신고, 사용자·직원용 챗봇(권한 분리), 직원이 쓰는 관리자 화면까지 한 묶음으로 돕니다.
 
-기술 스택: FastAPI · Next.js 14 · PostgreSQL 16 · Kafka · Phoenix · XGBoost · scikit-learn · LLM(Groq/Mistral)
+기술 스택: FastAPI · Next.js 14 · PostgreSQL 16 · Kafka · Phoenix · XGBoost · scikit-learn · LLM(OpenAI·Anthropic, LangGraph·LangChain)
 
 ---
 
@@ -255,7 +255,7 @@ TRANSACTION 1건 INSERT
            ③ total = rule×0.6 + ml×0.4   (0~127 범위)
            ④ 60 미만 : AI_FDS_DECISION 에만 기록 (감사용, 화면엔 노출 X)
            └─ 60 이상 : fds_llm_explain.generate()
-                          → Groq Llama 가 한국어 3~4문장으로 "왜 의심인지" 설명
+                          → LLM(빠른 응답 모델)이 한국어 3~4문장으로 "왜 의심인지" 설명
                           + FDS_DETECTION INSERT + 사용자 알림 생성
                           → 사용자 화면에 카드가 자동으로 등장
 ```
@@ -289,7 +289,7 @@ TRANSACTION 1건 INSERT
          ② MISS면 3단계 검색 (Tier):
             ├─ Tier1 KEYWORD/FAQ (거리 ≤ 0.50): FAQ 답변 그대로, LLM 미사용
             ├─ Tier2 VECTOR     (거리 ≤ 0.70): 약관/SOP 발췌 → LLM 으로 합성
-            │   └─ service/llm.py  → Groq → 실패 시 Mistral → 그래도 실패면 HF
+            │   └─ agents/llm.py  → 관리자가 고른 1순위 → 2순위 → 키 있는 기본 모델(OpenAI·Anthropic)
             │       └─ Kafka 발행: chatbot.llm.calls         → AI_LLM_CALL_LOG
             │       └─ Kafka 발행: chatbot.rag.evaluations  → AI_RAG_EVALUATION
             │       └─ 자동 추적:  → phoenix (토큰·지연·프롬프트 전문)
@@ -316,8 +316,8 @@ TRANSACTION 1건 INSERT
             ┌──────────┼─────────────┬──────────────┬─────────────┐
             ▼          ▼             ▼              ▼             ▼
         postgres   Kafka 토픽       ML 추론        LLM 호출      Phoenix
-        (즉시 반영) (비동기 작업    (XGBoost /    (Groq/Mistral / (자동 추적
-                    분리)         IsoForest)    HF 폴백)        남김)
+        (즉시 반영) (비동기 작업    (XGBoost /    (OpenAI·       (자동 추적
+                    분리)         IsoForest)    Anthropic)      남김)
 
 관리자 요청 ──► AdminAuditMiddleware ──► ADMIN_AUDIT_LOG (응답 직후 자동 기록)
 ```
@@ -442,7 +442,7 @@ raw `decision_function` 결과(약 -0.5 ~ +0.5) 를 `[0, 1]` 로 정규화 — 1
 
 ### LLM — 자연어 설명 생성
 
-룰·ML 점수를 그대로 보여주면 "왜?" 가 이해가 안 됩니다. `service/fds_llm_explain.py` 가 거래 컨텍스트(고객명·평소 평균·이번 금액·탐지된 사유 한국어 설명·ML 이상도)를 Groq Llama 3.1 에 보내 **한국어 3~4문장** 으로 정리합니다. 룰 코드(`R_NIGHT` 같은 내부 식별자)는 LLM 에 아예 전달하지 않고 시스템 프롬프트로도 "내부 용어·코드 노출 금지"를 명시해, 모델이 입력을 베껴 사용자에게 흘리는 사고를 차단합니다.
+룰·ML 점수를 그대로 보여주면 "왜?" 가 이해가 안 됩니다. `service/fds_llm_explain.py` 가 거래 컨텍스트(고객명·평소 평균·이번 금액·탐지된 사유 한국어 설명·ML 이상도)를 LLM(빠른 응답 모델)에 보내 **한국어 3~4문장** 으로 정리합니다. 룰 코드(`R_NIGHT` 같은 내부 식별자)는 LLM 에 아예 전달하지 않고 시스템 프롬프트로도 "내부 용어·코드 노출 금지"를 명시해, 모델이 입력을 베껴 사용자에게 흘리는 사고를 차단합니다.
 
 > "박철수 고객님, 평소 새벽에는 거래가 없으셨는데 이번 출금이 심야 시간대에 발생했습니다. 짧은 시간 안에 같은 계좌로 여러 건이 연달아 빠져나갔고, 평소 사용하지 않으시던 해외 접속·새 기기로 보였습니다. 본인 거래가 아니라면 즉시 신고 버튼으로 알려주세요."
 
@@ -499,9 +499,17 @@ LLM 호출이 실패해도 룰 한국어 설명을 슬래시로 결합한 fallba
 
 합성 SOP 청크에는 `SOURCE_TAG='SYNTH_SOP'` 라벨을 달고 검색 거리에 `-0.15` 보너스를 줘서, AI Hub 학술 청크보다 우선 매칭되도록 가중치 조정했습니다.
 
-### LLM 호출은 외부 API 멀티 폴백
+### LLM 호출 — OpenAI·Anthropic 두 키, 관리자가 고르는 1·2순위
 
-모든 LLM 호출은 공통 어댑터(`backend/app/agents/llm.py`, LangChain 채팅 모델) 한 곳을 지납니다. `LLM_PROVIDER` 를 1순위로 쓰고, 키가 있는 제공사 순서(Groq → Mistral → HuggingFace)로 fallback 합니다. 기본 모델은 Groq `openai/gpt-oss-20b`, Mistral `ministral-8b-latest`, HF `meta-llama/Llama-3.1-8B-Instruct` 입니다. 이전 기본 모델(`llama-3.1-8b-instant`, `open-mistral-7b`)은 지원이 종료됐습니다. `.env` 의 `AGENT_MODEL_FAST|BALANCED|TOP` 으로 바꿀 수 있습니다. 어느 키도 없거나 모두 실패하면 LLM 합성을 건너뛰고 약관 제목 안내만 보여줍니다 (서비스 절대 안 끊김).
+모든 LLM 호출은 공통 어댑터(`backend/app/agents/llm.py`, LangChain `ChatOpenAI`·`ChatAnthropic`) 한 곳을 지납니다. 키는 `OPENAI_API_KEY`·`ANTHROPIC_API_KEY` 두 개만 씁니다(2026-12-02, Groq·Mistral·HF 호출은 지웠습니다).
+
+- **작업 종류별 1·2순위** — 일반 답변(약관·FAQ 상담, FAQ 초안)과 빠른 응답(안내 분류, 이상거래 설명, 답변 평가). 관리자 콘솔 **AI 모델·비용 한도** 화면에서 고르면 `AI_APP_SETTING` 에 저장되고 다음 요청부터 바로 적용됩니다(재시작 없음). 저장한 게 없으면 OpenAI `gpt-6-luna` → Anthropic `claude-haiku-5-5`. 1·2순위가 모두 실패하면 키가 있는 나머지 기본 모델이 대신합니다.
+- **고르기 전에 시험 호출** — 짧은 호출로 「사용 가능 / 키 없음 / 키 틀림 / 크레딧 없음 / 모델 없음 / 요청 한도 / 시간 초과」를 확인하고(10분 기억), 확인된 모델만 저장됩니다. 키 값은 화면·로그·응답 어디에도 나오지 않습니다.
+- **사용자가 고르는 답변 모델** — 고객 챗봇과 관리자 AI 업무 도우미에 「답변 모델: 자동 ▾」 칩. 고객 화면은 쉬운 이름(「빠른 답 · gpt-6-luna」), 관리자 화면은 실제 이름. 고객에게는 입력 단가 $0.5/100만 토큰 이하 모델만 보입니다. 고른 모델이 실패하면 오류 원문 대신 안내와 「다른 모델로 다시 물어보기」 버튼이 나옵니다.
+- **하루 비용 상한** — `AI_DAILY_BUDGET_USD`(라이브 $1). 고객·관리자 챗봇과 백그라운드 호출을 하나로 묶고, 닿으면 그날은 LLM 없이 안내 문구로 답합니다(FAQ 본문 그대로 답하는 경로는 계속 동작).
+- 생각 수준(`LLM_REASONING_EFFORT`, 기본 low)은 그 값을 지원하는 모델에만 보내고, `temperature` 는 보내지 않습니다. 생각 토큰이 답을 잘라 먹지 않게 `max_tokens` 는 최소 4,000.
+
+두 키가 모두 없거나 모두 실패하면 LLM 합성을 건너뛰고 약관 제목 안내만 보여줍니다 (서비스는 끊기지 않음).
 
 ### 답변 렌더링 — react-markdown + remark-gfm
 
@@ -561,9 +569,9 @@ flowchart TD
 | 사기·사고 신고 | 긴급 연락처(1588-0098·1332·112) + 신고 이동 버튼 (정해진 문구) | get_safety_script | 안내 + 전화·신고 연결 | LLM 없음 |
 | 이상거래 설명(백오피스) | FDS 규칙 결과·이상 점수를 쉬운 말 3~4문장으로 | get_rule_descriptions | 설명 1개 / 실패 시 규칙 설명 결합 | fast |
 | FAQ 초안(관리자) | 답을 못 찾은 질문 묶음으로 FAQ 초안 1건 | - | JSON 1건 (저장·승인은 사람) | balanced |
-| 답변 평가(비동기) | 답변 뒤 4지표(faithfulness 등) 채점 | - | 점수 4개 | balanced |
+| 답변 평가(비동기) | 답변 뒤 4지표(faithfulness 등) 채점 | - | 점수 4개 | fast |
 
-모든 기능 에이전트는 "정해진 도구 순서 → LLM 최대 1회" 방식입니다. 대체 체인에 8B급 모델·HF 가 섞여 있어 LLM 이 도구를 고르는 루프는 쓰지 않습니다.
+모든 기능 에이전트는 "정해진 도구 순서 → LLM 최대 1회" 방식입니다. 답이 정해진 문구·검색 결과에서 나오는 구조라 LLM 이 도구를 고르는 루프는 쓰지 않습니다. 표의 balanced·fast 는 위 「작업 종류」(일반 답변·빠른 응답)입니다.
 
 ### 에이전트가 하는 일 / 사람이 하는 일
 
@@ -575,14 +583,15 @@ flowchart TD
 
 ## 실행 기록 (백오피스)
 
-요청 한 건마다 어떤 에이전트가 어떤 순서로 일했는지와 단계별 입력·결과(가린 요약)·모델·토큰·비용을 관리자 콘솔 `/observability` 의 **"에이전트 실행 흐름"** 카드에서 봅니다. 아래 캡처는 실제 Groq 키로 호출해 찍었습니다(격리 검증 스택).
+요청 한 건마다 어떤 에이전트가 어떤 순서로 일했는지와 단계별 입력·결과(가린 요약)·모델·토큰·비용을 관리자 콘솔 `/observability` 의 **"에이전트 실행 흐름"** 카드에서 봅니다. 아래 캡처는 전환 당시 실제 Groq 키로 찍었습니다(격리 검증 스택, 지금 제공사는 OpenAI·Anthropic).
 
 ![실행 목록 · 에이전트별 사용량](docs/screenshots/agent-trace-list.jpg)
 ![실행 흐름 그래프 · 단계별 펼치기](docs/screenshots/agent-trace-flow.jpg)
 
 - 이 화면은 기존 감사 로그와 같은 권한(`require_admin`)으로만 열립니다.
 - 기록 테이블: `AI_AGENT_RUN`(요청 1건), `AI_AGENT_STEP`(guard·router·agent·tool·llm·finalize 단계). 기존 `AI_LLM_CALL_LOG` 에는 `RUN_ID`·`STEP_ID` 만 더했습니다.
-- 비용(원) = 토큰 × 모델 단가(`backend/config/llm_prices.yaml`, 확인 날짜 2026-11-27) × 환율(`USD_KRW_RATE`). 환율 1차 출처를 확인하지 못해 비워 두었으므로 지금은 "단가 확인 필요"로 표시됩니다.
+- 비용은 **달러로 저장**합니다: 토큰 × 모델 단가(`backend/config/llm_prices.yaml`) → `AI_AGENT_STEP.COST_USD`. 단가표에 없는 모델은 "단가 없음".
+- 같은 화면의 **"AI 비용"** 카드: 오늘·이번 달 합계, 모델별·기능별·사용자 구분별(관리자·일반 고객·데모 계정·백그라운드), 하루 상한 대비 사용액. 원화는 한국은행 ECOS 원/달러 매매기준율(`ECOS_API_KEY`, 하루 1번 받아 `AI_FX_RATE` 에 저장)로 바꿔 **기준일과 함께** 보여 줍니다. ECOS 를 못 받으면 마지막 저장값 → `USD_KRW_RATE` → 달러만 순서로 대체합니다. 합계는 실행 기록 단계 합과 같습니다(실제 PG 테스트로 확인).
 - Phoenix 에도 LangChain 자동 계측으로 그래프 노드(CHAIN)·리트리버(RETRIEVER)·도구(TOOL)·LLM span 과 토큰이 남습니다.
 
 ## 전환 전후 비교
@@ -611,6 +620,8 @@ docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\d "AI_LLM_CALL
 docker exec -it bank-portfolio-postgres psql -U bank -d bank -c '\dt "AI_AGENT_*"'      # AI_AGENT_RUN·AI_AGENT_STEP
 #    문장마다 lock_timeout 5초 — 잠금 때문에 실패한 문장이 있으면 같은 명령을 다시 실행 (IF NOT EXISTS)
 #    적용하지 않아도 서버는 실행 기록만 끄고 그대로 동작합니다 (시작 로그 agent_trace_disabled)
+#    AI 모델 설정·환율·달러 비용 칸 (db/31). 없으면 기본 모델 순서로 돌고 저장·달러 비용만 꺼집니다 (시작 로그 agent_trace_usd_disabled)
+docker exec -i bank-portfolio-postgres psql -U bank -d bank -v ON_ERROR_STOP=0 < db/31_ai_settings.sql
 # 3) 서버 실행
 docker compose up -d --build backend
 #    frontend-admin 은 package.json 이 바뀌었으면(이번엔 mermaid 추가) 이미지를 다시 빌드한 뒤 -V 로 띄웁니다.
@@ -626,12 +637,15 @@ docker compose exec backend python -m app.scripts.eval_chat_paths compare /app/d
 
 | 환경 변수 | 설명 |
 |---|---|
-| `LLM_PROVIDER` | 1순위 제공사 (기존 변수 그대로). 그 뒤는 키가 있는 제공사 순 groq → mistral → huggingface |
-| `AGENT_MODEL_FAST` / `AGENT_MODEL_BALANCED` / `AGENT_MODEL_TOP` | 수준별 모델 `"제공사:모델,제공사:모델"` (비우면 기본 모델) |
+| `OPENAI_API_KEY` / `ANTHROPIC_API_KEY` | LLM 키 두 개. 모델 순서는 .env 가 아니라 관리자 화면(AI 모델)에서 정함 |
+| `LLM_REASONING_EFFORT` | 생각 수준 (기본 low). 그 값을 지원하는 모델에만 보냄 |
+| `AI_DAILY_BUDGET_USD` | 하루 LLM 비용 상한(달러, 라이브 1). 비우면 상한 없음 |
+| `AI_SETTINGS_ADMINS` | 모델 설정을 저장할 수 있는 직원 사번(쉼표). 공개 데모 계정은 넣지 않음 → 데모 계정은 보기만 |
+| `ECOS_API_KEY` | 한국은행 ECOS 키 — 비용 화면 원/달러 환율 |
+| `USD_KRW_RATE` | ECOS 를 못 받을 때 쓰는 고정 환율 (비우면 달러로만 표시) |
 | `ROUTER_LLM_FALLBACK` | 근거 부족으로 끝난 질문만 LLM 으로 다시 분류 (기본 0 = 꺼짐 → 전환 전과 같은 동작) |
 | `ROUTER_LLM_TIMEOUT_SEC` | 라우터 LLM 분류 타임아웃 (기본 5초) |
 | `AGENT_TRACE_ENABLED` | 실행 기록 켜기 (기본 1) |
-| `USD_KRW_RATE` | 비용 계산 환율 (비우면 비용 NULL) |
 
 ---
 
@@ -724,7 +738,7 @@ require_admin Depends 가드
 | | **PyJWT** · **bcrypt** · **pyotp** | 토큰 인증 / 비밀번호 해시 / 일회용 비밀번호 |
 | 데이터베이스 | **PostgreSQL 16** | 관계형 DB, JSON 컬럼 활용 |
 | | 100+ 테이블 | 거래 주체를 PARTY 공통 테이블로 묶고 개인·법인 정보를 분리한 표준 패턴 |
-| AI / LLM | **Groq Llama 3.1** · Mistral · HuggingFace | 응답 생성 LLM (키 없으면 자동 전환) |
+| AI / LLM | **OpenAI** · **Anthropic** (LangChain) | 응답 생성 LLM — 작업 종류별 1·2순위는 관리자 화면에서, 하루 비용 상한 |
 | | **jhgan/ko-sroberta-multitask** | 한국어 문장 임베딩 모델 |
 | 머신러닝 | **XGBoost** | 대출 자동 승인 점수 모델 |
 | | **scikit-learn IsolationForest** | 의심거래 이상 탐지(unsupervised) |

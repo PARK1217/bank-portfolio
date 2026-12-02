@@ -23,7 +23,9 @@ from ..service.chatbot_product_recommender import build_recommendation
 from ..service.chatbot_prompts import build_system_prompt
 from ..service.token import ResourceType
 from . import router as rt
-from .llm import ainvoke_llm
+from . import user_models as um
+from .budget import BudgetReached
+from .llm import ModelFailed, ainvoke_llm
 from .state import ChatState
 from .tools import call_tool
 from .tracing import current_trace, trace_enabled
@@ -38,7 +40,8 @@ STATUS_OF = {
     "multi_topic": "handoff", "menu_disambiguate": "handoff", "safety": "handoff",
     "recommend": "ok", "recommend_empty": "handoff",
     "faq_keyword": "ok", "faq_faq": "ok", "vector_llm": "ok", "vector_cache_hit": "ok",
-    "vector_llm_failed": "error",
+    "vector_llm_failed": "error", "model_failed": "error",
+    "budget_reached": "refused",
     "no_match": "handoff", "not_found": "handoff",
 }
 
@@ -213,13 +216,21 @@ def _to_score(d: float) -> float:
 async def faq_agent(state: ChatState) -> dict:
     msg, aud, tokens, cno = state["message"], state["audience"], state["tokens"], state["customer_no"]
     with _span("agent", "faq_agent", agent_id="faq_agent", input=msg) as st:
-        out = await _faq(msg, aud, tokens, cno, state["session_id"])
+        out = await _faq(msg, aud, tokens, cno, state["session_id"],
+                         requested=state.get("requested"), user_type=state.get("user_type") or "member")
         if st is not None:
             st.done(out["outcome"])
     return out
 
 
-async def _faq(message: str, audience: str, tokens, customer_no: int, session_id: int) -> dict:
+BUDGET_MSG = ("오늘 데모 AI 사용 한도에 닿아 지금은 AI 답을 만들 수 없어요. "
+              "관련 약관 [{title}] 을 확인하시거나 내일 다시 물어봐 주세요.")
+MODEL_FAIL_MSG = ("선택한 모델({label})이 지금 답을 하지 못했어요. "
+                  "아래 다른 모델로 다시 물어보거나, 「자동」으로 다시 물어봐 주세요.")
+
+
+async def _faq(message: str, audience: str, tokens, customer_no: int, session_id: int,
+               requested: tuple[str, str] | None = None, user_type: str = "member") -> dict:
     # 쿼리 재작성 (rag-lab 실험 4) — 규칙 정규화만. LLM 재작성은 잘 맞던 질의를 흔들어 기각.
     rewritten = await call_tool("faq_agent", "rewrite_query", {"message": message})
     # audience 분기 — USER 는 USER+BOTH, ADMIN 은 USER+ADMIN+BOTH. ADMIN 은 SYNTH_SOP 거리 -0.15.
@@ -251,6 +262,7 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
     matched_faq_id: int | None = None
     llm_log: dict | None = None
     after: dict = {}
+    extra: dict = {}  # 응답에 더하는 필드: model_used / retry_models / budget_reached
     created_by = f"CUSTOMER:{customer_no}"
     # ADMIN 은 FAQ/KEYWORD 짧은 응답 대신 항상 LLM 합성(SOP 본문이 표라 그대로 내면 보고서체로 깨짐).
     force_llm = audience == "ADMIN"
@@ -275,7 +287,8 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
     elif (top_terms is not None and top_terms_d <= 0.70) or (force_llm and rows):
         tier = "VECTOR"
         # 캐시 — VECTOR 단계만. 적중이면 LLM 스킵, doc_token 만 본인 기준 재발급. 키는 규칙 그대로(audience|정규화 질문).
-        cached = get_cached(audience, message)
+        # 사용자가 모델을 직접 고르면 캐시를 쓰지도 채우지도 않는다(다른 모델 답이 나가지 않게).
+        cached = get_cached(audience, message) if requested is None else None
         if cached is not None:
             cache_t0 = time.perf_counter()
             for sm in cached["sources_meta"]:
@@ -318,6 +331,8 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
                     "score": round(_to_score(float(r["distance"])), 3),
                 })
             llm_answer: str | None = None
+            budget_hit = False
+            failed_attempts: list[dict] | None = None
             confidence = "MEDIUM" if top_terms_d <= 0.50 else "LOW"
             try:
                 context = "\n\n".join(
@@ -327,10 +342,13 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
                 system_prompt = build_system_prompt(audience, top_dist)
                 user_prompt = f"질문: {message}\n\n참고 약관:\n{context}"
                 t_llm_start = time.perf_counter()
-                res = await ainvoke_llm("faq_agent", system_prompt, user_prompt, max_tokens=400)
+                res = await ainvoke_llm("faq_agent", system_prompt, user_prompt, max_tokens=400,
+                                        requested=requested, raise_on_fail=True)
                 llm_latency_ms = int((time.perf_counter() - t_llm_start) * 1000)
                 if res is not None:
                     llm_answer = res.text
+                    extra["model_used"] = {"provider": res.provider, "model": res.model,
+                                           "label": um.label(res.provider, res.model, user_type)}
                     llm_trace_id = uuid.uuid4().hex
                     retrieved_ctx_json = cb._retrieved_context_json(top_term_rows)
                     llm_log = {"kind": "llm", "trace_id": llm_trace_id, "step_id": res.step_id, "args": (
@@ -344,28 +362,42 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
                     }
                     after["eval"] = {"trace_id": llm_trace_id, "question": message,
                                      "retrieved_docs": sources, "answer": llm_answer}
-                    # 응답 캐시 — doc_token 제외 (본인별 발급이라 캐시 X)
-                    put_cached(audience, message, {
-                        "answer": llm_answer,
-                        "sources_meta": [{k: v for k, v in s.items() if k != "doc_token"} for s in sources],
-                        "retrieved_context_json": retrieved_ctx_json,
-                        "system_prompt": system_prompt,
-                        "user_prompt": user_prompt,
-                        "model_name": res.model,
-                        "prompt_tokens": res.prompt_tokens,
-                        "completion_tokens": res.completion_tokens,
-                        "confidence": confidence,
-                    })
+                    # 응답 캐시 — doc_token 제외 (본인별 발급이라 캐시 X). 자동일 때만 채운다.
+                    if requested is None:
+                        put_cached(audience, message, {
+                            "answer": llm_answer,
+                            "sources_meta": [{k: v for k, v in s.items() if k != "doc_token"} for s in sources],
+                            "retrieved_context_json": retrieved_ctx_json,
+                            "system_prompt": system_prompt,
+                            "user_prompt": user_prompt,
+                            "model_name": res.model,
+                            "prompt_tokens": res.prompt_tokens,
+                            "completion_tokens": res.completion_tokens,
+                            "confidence": confidence,
+                        })
+            except BudgetReached:
+                budget_hit = True
+            except ModelFailed as mf:
+                failed_attempts = mf.attempts
             except Exception:
                 log.exception("llm_answer_failed")
+            # (B1 수정) ADMIN 은 TERMS 없이도 VECTOR 로 오므로 top_terms 가 None 일 수 있다 → 첫 후보 제목.
+            ref = top_terms or (top_term_rows[0] if top_term_rows else rows[0])
             if llm_answer:
                 answer = llm_answer
                 outcome = "vector_llm"
+            elif budget_hit:
+                answer = BUDGET_MSG.format(title=ref["QUESTION"])
+                outcome = "budget_reached"
+                extra["budget_reached"] = True
+            elif requested is not None:
+                answer = MODEL_FAIL_MSG.format(label=um.label(requested[0], requested[1], user_type))
+                outcome = "model_failed"
+                extra["retry_models"] = um.retry_models(user_type, failed_attempts)
             else:
-                # (B1 수정) ADMIN 은 TERMS 없이도 VECTOR 로 오므로 top_terms 가 None 일 수 있다 → 첫 후보 제목.
-                ref = top_terms or (top_term_rows[0] if top_term_rows else rows[0])
                 answer = f"관련 약관 [{ref['QUESTION']}] 을 확인하세요."
                 outcome = "vector_llm_failed"
+                extra["retry_models"] = um.retry_models(user_type, failed_attempts)
     else:
         tier = None
         answer = "관련 정보를 찾지 못했습니다. 상담원 연결을 도와드릴까요?"
@@ -378,7 +410,7 @@ async def _faq(message: str, audience: str, tokens, customer_no: int, session_id
         "matched_faq_id": matched_faq_id, "audience": audience})
 
     reply = {"content": answer, "rag_tier_cd": tier, "sources": sources, "actions": actions,
-             "confidence": confidence, "follow_up_questions": follow_ups}
+             "confidence": confidence, "follow_up_questions": follow_ups, **extra}
     store = {"tier": tier, "sources_json": cb._sources_for_db(sources), "llm_log": llm_log}
     return {"reply": reply, "outcome": outcome, "store": store, "after": after}
 

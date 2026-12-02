@@ -1,106 +1,108 @@
 """공통 LLM 어댑터 — 프로젝트 안의 모든 LLM 호출이 여기를 지난다.
 
-- 제공사 순서: 기존 규칙 그대로 (settings.LLM_PROVIDER 먼저 → groq → mistral → huggingface, 키 있는 것만).
-  LLM_PROVIDER_CHAIN 은 만들지 않는다(같은 역할의 기존 변수가 있음).
-- 모델: agents.yaml 의 model_level → AGENT_MODEL_{FAST|BALANCED|TOP} ("제공사:모델,…" 또는 이름만). 비면 DEFAULT_MODELS.
-- 모델 객체: LangChain 채팅 모델 (ChatGroq / ChatMistralAI / HF 는 OpenAI 호환 라우터라 ChatOpenAI(base_url)).
-- 기록: TraceCallbackHandler 가 호출마다 STEP(kind=llm) 을 남기고 usage_metadata 를 그대로 적는다.
-  전환 전의 전역 _LAST_USAGE(동시 요청끼리 섞이던 값)는 없앴다 — usage 는 호출 결과로 돌려준다.
+- 제공사: OpenAI · Anthropic 두 개만 (2026-12-02 결정, Groq·Mistral·HF 호출·대체 경로는 지움).
+- 순서(작업 종류별): 관리자 화면에서 고른 1·2순위(AI_APP_SETTING) → 키가 있는 나머지 기본 모델(OpenAI → Anthropic).
+  사용자가 챗봇에서 모델을 고르면 그 모델 하나만 시도한다(실패하면 안내 + 다른 모델로 다시 묻기).
+- 작업 종류: agents.yaml 의 model_level — fast(빠른 응답) / 나머지는 balanced(일반 답변).
+- 모델 객체: LangChain ChatOpenAI / ChatAnthropic. 새 모델은 생각(reasoning) 토큰도 max_tokens 에 들어가므로
+  최소 여유를 주고, temperature 는 보내지 않는다(기본값이 아니면 거부하는 모델이 있음).
+- 기록: TraceCallbackHandler 가 호출마다 STEP(kind=llm) 을 남기고 usage_metadata 를 그대로, 비용은 달러로 적는다.
+- 하루 비용 상한(AI_DAILY_BUDGET_USD)에 닿으면 부르지 않고 BudgetReached.
+- 시험 호출(check_model): 가장 짧은 출력으로 키·크레딧·모델 이름을 확인, 결과는 10분 기억(화면을 열 때마다 돈이 나가지 않게).
 """
 
 from __future__ import annotations
 
+import asyncio
+import re
 import time
 from dataclasses import dataclass, field
+from datetime import datetime
 
 import structlog
+# 제공사 패키지는 모듈을 불러올 때(서버 시작 때) 같이 불러온다. 요청 안에서 처음 import 하면
+# 수 초~수십 초 동안 이벤트 루프가 멈춰 다른 요청까지 기다린다(로컬 확인 때 첫 요청 44초).
+from langchain_anthropic import ChatAnthropic
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 
 from ..config import settings
+from . import budget
 from .config import model_level
+from .model_settings import CHAIN_LEVELS, PROVIDERS, model_chains
 from .tracing import TraceCallbackHandler, current_trace
 
 log = structlog.get_logger("agents.llm")
 
-PROVIDERS = ("groq", "mistral", "huggingface")
+# 기본 모델(관리자 설정이 없을 때). 둘 다 공개 데모 기준(입력 $0.5/100만 이하) 안의 싼 모델.
+DEFAULT_MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5"}
+PROVIDER_LABEL = {"openai": "OpenAI", "anthropic": "Anthropic"}
+TIMEOUT_SEC = 30.0
+REASONING_MIN_MAX_TOKENS = 4000   # 생각 토큰 포함 — kitten 과 같은 값
+CHECK_TIMEOUT_SEC = 30.0
+CHECK_CACHE_SEC = 600
 
-# 2026-11-27 확인. 전환 전 기본값(groq llama-3.1-8b-instant, mistral open-mistral-7b)은 지원 종료,
-# HF 는 모델 이름이 바뀌어(meta-llama/Meta-Llama-3.1-8B-Instruct → meta-llama/Llama-3.1-8B-Instruct) 400 이 났다.
-DEFAULT_MODELS = {
-    "groq": "openai/gpt-oss-20b",               # Groq 가 llama-3.1-8b-instant 대체로 권장
-    "mistral": "ministral-8b-latest",           # Mistral 이 open-mistral-7b 대체로 안내
-    "huggingface": "meta-llama/Llama-3.1-8B-Instruct",
-}
-HF_BASE_URL = "https://router.huggingface.co/v1"
-TIMEOUT_SEC = 15.0
-TEMPERATURE = 0.3
+
+class ModelFailed(RuntimeError):
+    """사용자가 고른 모델(또는 체인 전부)이 답하지 못함."""
+
+    def __init__(self, attempts: list[dict]):
+        super().__init__("모든 모델 실패")
+        self.attempts = attempts
 
 
 def has_key(provider: str) -> bool:
-    return {
-        "groq": bool(settings.GROQ_API_KEY),
-        "mistral": bool(settings.MISTRAL_API_KEY),
-        "huggingface": bool(settings.HUGGINGFACE_API_KEY),
-    }.get(provider, False)
+    return {"openai": bool(settings.OPENAI_API_KEY), "anthropic": bool(settings.ANTHROPIC_API_KEY)}.get(provider, False)
 
 
 def provider_order() -> list[str]:
-    primary = (settings.LLM_PROVIDER or "groq").lower()
-    out: list[str] = []
-    for c in [primary, *PROVIDERS]:
-        if c in PROVIDERS and c not in out and has_key(c):
-            out.append(c)
-    return out
+    return [p for p in PROVIDERS if has_key(p)]
 
 
 def is_configured() -> bool:
     return bool(provider_order())
 
 
-def _level_value(level: str) -> str:
-    return {
-        "fast": settings.AGENT_MODEL_FAST,
-        "balanced": settings.AGENT_MODEL_BALANCED,
-        "top": settings.AGENT_MODEL_TOP,
-    }.get(level, "") or ""
+def level_of(agent_id: str) -> str:
+    lv = model_level(agent_id)
+    return lv if lv in CHAIN_LEVELS else "balanced"
 
 
-def models_for(agent_id: str) -> list[tuple[str, str]]:
-    """(제공사, 모델) 시도 순서. 키 없는 제공사는 뺀다."""
-    order = provider_order()
-    raw = [x.strip() for x in _level_value(model_level(agent_id)).split(",") if x.strip()]
-    if not raw:
-        return [(p, DEFAULT_MODELS[p]) for p in order]
+def models_for(agent_id: str, requested: tuple[str, str] | None = None) -> list[tuple[str, str]]:
+    """(제공사, 모델) 시도 순서. 키 없는 제공사는 뺀다. requested 가 있으면 그 모델 하나만."""
+    if requested is not None:
+        return [requested] if has_key(requested[0]) else []
     out: list[tuple[str, str]] = []
-    for item in raw:
-        if ":" in item and item.split(":", 1)[0] in PROVIDERS:
-            p, m = item.split(":", 1)
-            if p in order:
-                out.append((p, m))
-        else:  # 이름만 → 체인의 모든 제공사에 같은 이름
-            out.extend((p, item) for p in order)
-    seen: set[tuple[str, str]] = set()
-    return [x for x in out if not (x in seen or seen.add(x))]
+    for ref in model_chains().get(level_of(agent_id)) or []:
+        pair = (ref["provider"], ref["model"])
+        if has_key(pair[0]) and pair not in out:
+            out.append(pair)
+    for p in PROVIDERS:  # 관리자 1·2순위가 모두 실패하면 키가 있는 나머지 기본 모델이 대체
+        pair = (p, DEFAULT_MODELS[p])
+        if has_key(p) and pair not in out:
+            out.append(pair)
+    return out
 
 
 def build_chat_model(provider: str, model: str, *, max_tokens: int = 512, timeout: float | None = None) -> BaseChatModel:
     """제공사별 LangChain 채팅 모델. 테스트·스모크 스크립트는 이 함수 하나만 바꿔 끼운다."""
-    common = {"temperature": TEMPERATURE, "max_tokens": max_tokens, "timeout": timeout or TIMEOUT_SEC, "max_retries": 0}
-    if provider == "groq":
-        from langchain_groq import ChatGroq
-
-        extra = {"reasoning_effort": "low"} if model.startswith("openai/gpt-oss") else {}
-        return ChatGroq(model=model, api_key=settings.GROQ_API_KEY, **common, **extra)
-    if provider == "mistral":
-        from langchain_mistralai import ChatMistralAI
-
-        return ChatMistralAI(model=model, api_key=settings.MISTRAL_API_KEY, **common)
-    if provider == "huggingface":
-        from langchain_openai import ChatOpenAI
-
-        return ChatOpenAI(model=model, api_key=settings.HUGGINGFACE_API_KEY, base_url=HF_BASE_URL, **common)
-    raise ValueError(f"알 수 없는 제공사: {provider}")
+    mt = max(max_tokens, REASONING_MIN_MAX_TOKENS)
+    if provider == "openai":
+        chat = ChatOpenAI(model=model, api_key=settings.OPENAI_API_KEY, max_tokens=mt,
+                          timeout=timeout or TIMEOUT_SEC, max_retries=0)
+    elif provider == "anthropic":
+        chat = ChatAnthropic(model=model, api_key=settings.ANTHROPIC_API_KEY, max_tokens=mt,
+                             default_request_timeout=timeout or TIMEOUT_SEC, max_retries=0)
+    else:
+        raise ValueError(f"알 수 없는 제공사: {provider}")
+    # 생각 수준(effort)은 모델 정보(profile)에 그 값이 있을 때만 보낸다 — 지원하지 않는 모델(예: claude-haiku-5-5)에
+    # 보내면 400 으로 거절된다. 패키지가 모르는 새 모델 이름은 profile 이 비어 보내지 않는다.
+    effort = settings.LLM_REASONING_EFFORT
+    levels = (getattr(chat, "profile", None) or {}).get("reasoning_effort_levels") or []
+    if effort and effort in levels:
+        chat = chat.model_copy(update={"reasoning_effort": effort})
+    return chat
 
 
 @dataclass
@@ -120,21 +122,32 @@ def _text_of(msg) -> str:
     if isinstance(t, str):  # LangChain 1.x: 문자열이면서 호출도 되는 값 → isinstance 먼저
         return t
     c = getattr(msg, "content", "")
+    if isinstance(c, list):  # Anthropic: [{"type": "thinking"...}, {"type": "text", "text": ...}]
+        return "".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
     return c if isinstance(c, str) else str(c or "")
 
 
 async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int = 512,
-                      timeout: float | None = None) -> LLMResult | None:
-    """대체 체인을 앞에서부터 시도해 첫 성공(빈 답 아님)을 돌려준다. 모두 실패하면 None.
+                      timeout: float | None = None, requested: tuple[str, str] | None = None,
+                      raise_on_fail: bool = False) -> LLMResult | None:
+    """대체 체인을 앞에서부터 시도해 첫 성공(빈 답 아님)을 돌려준다. 모두 실패하면 None(raise_on_fail 이면 ModelFailed).
 
-    지금 Trace 가 있으면 LLM 1회를 그 에이전트의 단계 1개로 센다(max_steps). 제공사 시도는 STEP(kind=llm) 으로 남는다.
+    - 하루 비용 상한에 닿았으면 부르지 않고 BudgetReached.
+    - 지금 Trace 가 있으면 LLM 1회를 그 에이전트의 단계 1개로 센다(max_steps). 제공사 시도는 STEP(kind=llm) 으로 남는다.
     """
+    from ..db import get_pool
+
+    try:
+        pool = get_pool()
+    except RuntimeError:
+        pool = None
+    await budget.check(pool)
     trace = current_trace()
     parent = trace.current_parent() if trace else None
     if trace is not None:
         trace.count_step(agent_id)
     attempts: list[dict] = []
-    for provider, model in models_for(agent_id):
+    for provider, model in models_for(agent_id, requested):
         cb = TraceCallbackHandler(trace, agent_id, parent) if trace is not None else None
         chat = build_chat_model(provider, model, max_tokens=max_tokens, timeout=timeout).with_config(
             metadata={"agent_provider": provider, "agent_model": model, "agent_id": agent_id},
@@ -149,9 +162,9 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
         except Exception as e:
             ms = int((time.perf_counter() - t0) * 1000)
             attempts.append({"provider": provider, "model": model, "ok": False, "ms": ms,
-                             "error": f"{type(e).__name__}: {str(e)[:160]}"})
+                             "kind": classify_error(e), "error": _clean(f"{type(e).__name__}: {e}")[:160]})
             log.warning("llm_call_failed", agent_id=agent_id, provider=provider, model=model,
-                        error=type(e).__name__)
+                        error=type(e).__name__, kind=attempts[-1]["kind"])
             continue
         ms = int((time.perf_counter() - t0) * 1000)
         text = _text_of(msg).strip()
@@ -169,4 +182,87 @@ async def ainvoke_llm(agent_id: str, system: str, user: str, *, max_tokens: int 
             latency_ms=ms, attempts=attempts,
             step_id=cb.last_step.step_id if cb and cb.last_step else None,
         )
+    if raise_on_fail:
+        raise ModelFailed(attempts)
     return None
+
+
+# ---------------------------------------------------------------------------
+# 시험 호출 — 키·크레딧·모델 이름 확인 (kitten checkModel 과 같은 상태 종류)
+# ---------------------------------------------------------------------------
+
+CHECK_REASON = {
+    "ok": "사용 가능",
+    "no_key": "서버에 이 회사 키가 없음",
+    "auth": "키가 잘못됐거나 권한 없음",
+    "credit": "크레딧(잔액) 부족",
+    "not_found": "없는 모델 이름이거나 이 키로 쓸 수 없는 모델",
+    "rate_limit": "요청 한도 초과 — 잠시 뒤 다시 확인",
+    "timeout": "응답 없음(30초)",
+    "empty": "빈 응답",
+    "error": "호출 실패",
+}
+
+_check_cache: dict[tuple[str, str], dict] = {}
+_KEY_PAT = re.compile(r"(sk-[A-Za-z0-9_\-]{6,}|sk-ant-[A-Za-z0-9_\-]{6,}|Bearer\s+\S+)")
+
+
+def _clean(text: str) -> str:
+    """오류 원문에서 키 모양을 지운다(키 값은 화면·로그·응답 어디에도 남기지 않음)."""
+    return _KEY_PAT.sub("***", text)
+
+
+def classify_error(err: BaseException) -> str:
+    status = getattr(err, "status_code", None) or getattr(getattr(err, "response", None), "status_code", None)
+    body = getattr(err, "body", None)
+    text = f"{type(err).__name__} {getattr(err, 'code', '')} {body or ''} {err}".lower()
+    if isinstance(err, (asyncio.TimeoutError, TimeoutError)) or re.search(r"timed? ?out|timeout", text):
+        return "timeout"
+    if re.search(r"insufficient_quota|credit balance|billing|balance is too low|quota", text):
+        return "credit"
+    if status in (401, 403) or re.search(r"authentication|invalid.{0,20}(api.?)?key|permission", text):
+        return "auth"
+    if status == 404 or re.search(r"model_not_found|not[_ ]found|does not exist|unknown model|invalid model", text):
+        return "not_found"
+    if status == 429 or re.search(r"rate.?limit|too many requests", text):
+        return "rate_limit"
+    return "error"
+
+
+def cached_check(provider: str, model: str) -> dict | None:
+    hit = _check_cache.get((provider, model))
+    if hit and time.time() - hit["_ts"] < CHECK_CACHE_SEC:
+        return {k: v for k, v in hit.items() if not k.startswith("_")}
+    return None
+
+
+async def check_model(provider: str, model: str, *, force: bool = False) -> dict:
+    """짧은 시험 호출. 실행 기록·비용 상한에는 넣지 않는다(관리자 확인용, 토큰 몇 개)."""
+    if not force and (hit := cached_check(provider, model)):
+        return hit
+
+    def done(kind: str, **extra) -> dict:
+        r = {"provider": provider, "model": model, "ok": kind == "ok", "kind": kind,
+             "reason": CHECK_REASON[kind], "checked_at": datetime.now().isoformat(timespec="seconds"), **extra}
+        if kind != "no_key":  # 키 문제는 서버 설정이라 기억하지 않음(넣고 바로 다시 확인할 수 있게)
+            _check_cache[(provider, model)] = {**r, "_ts": time.time()}
+        return r
+
+    if provider not in PROVIDERS:
+        raise ValueError(f"모르는 제공사: {provider}")
+    if not has_key(provider):
+        return done("no_key")
+    t0 = time.perf_counter()
+    try:
+        msg = await asyncio.wait_for(
+            build_chat_model(provider, model, max_tokens=16, timeout=CHECK_TIMEOUT_SEC).ainvoke(
+                [HumanMessage(content="ok 라고만 답해.")]),
+            timeout=CHECK_TIMEOUT_SEC + 5)
+    except Exception as e:
+        return done(classify_error(e), detail=_clean(str(e))[:200], latency_ms=int((time.perf_counter() - t0) * 1000))
+    ms = int((time.perf_counter() - t0) * 1000)
+    return done("ok" if _text_of(msg).strip() else "empty", latency_ms=ms)
+
+
+def clear_check_cache() -> None:
+    _check_cache.clear()

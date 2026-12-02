@@ -21,8 +21,7 @@ import {
   type AgentUsageResponse,
 } from "@/lib/api";
 import { fmtDateTime, fmtNumber } from "@/lib/utils";
-
-const PRICE_UNKNOWN = "단가 확인 필요";
+import { PRICE_UNKNOWN, fmtUsd } from "@/lib/money";
 
 const STATUS_VARIANT: Record<string, "success" | "warning" | "destructive" | "muted" | "primary"> = {
   ok: "success",
@@ -48,10 +47,10 @@ const KIND_STYLE: Record<string, string> = {
   finalize: "bg-muted text-muted-foreground",
 };
 
+// 비용은 달러로 저장·표시(원화 합계는 「AI 비용」 카드에서 ECOS 환율로)
 function fmtCost(v: number | null | undefined, hasTokens: boolean): string {
   if (!hasTokens) return "-";
-  if (v === null || v === undefined) return PRICE_UNKNOWN;
-  return `${v.toLocaleString("ko-KR", { maximumFractionDigits: 2 })}원`;
+  return fmtUsd(v);
 }
 
 
@@ -109,7 +108,7 @@ export function AgentRunsSection() {
         </CardTitle>
         <CardDescription className="text-xs">
           AI_AGENT_RUN · AI_AGENT_STEP — 안내 에이전트 → 기능 에이전트 → 도구 · LLM 순서, 단계별 입력·출력(가린 요약), 토큰, 비용.
-          비용은 단가 × 환율이고, 둘 중 하나라도 확인되지 않으면 &quot;{PRICE_UNKNOWN}&quot;으로 표시합니다.
+          비용은 토큰 × 단가표(config/llm_prices.yaml)로 계산한 달러이고, 단가표에 없는 모델은 &quot;{PRICE_UNKNOWN}&quot;으로 표시합니다.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -202,7 +201,7 @@ function RunRow({ run, open, onToggle }: { run: AgentRun; open: boolean; onToggl
       <TD className="text-right font-mono text-[11px]">
         {hasTokens ? `${fmtNumber(run.input_tokens)} / ${fmtNumber(run.output_tokens)}` : "-"}
       </TD>
-      <TD className="text-right text-[11px]">{fmtCost(run.cost_krw, hasTokens)}</TD>
+      <TD className="text-right text-[11px]">{fmtCost(run.cost_usd, hasTokens)}</TD>
       <TD className="text-right font-mono text-[11px]">{run.duration_ms ?? "-"}</TD>
     </TR>
   );
@@ -261,7 +260,7 @@ function RunDetail({ runId }: { runId: string }) {
             <Badge variant={STATUS_VARIANT[c.status] ?? "default"}>{c.status}</Badge>
             <span className="font-mono text-muted-foreground">{c.outcome}</span>
             <span className="text-muted-foreground">
-              토큰 {fmtNumber(c.input_tokens)} / {fmtNumber(c.output_tokens)} · {fmtCost(c.cost_krw, c.input_tokens + c.output_tokens > 0)}
+              토큰 {fmtNumber(c.input_tokens)} / {fmtNumber(c.output_tokens)} · {fmtCost(c.cost_usd, c.input_tokens + c.output_tokens > 0)}
             </span>
           </div>
           <StepTable steps={c.steps} />
@@ -316,7 +315,7 @@ function StepTable({ steps }: { steps: AgentStep[] }) {
                 <TD className="text-right font-mono text-[11px]">
                   {hasTokens ? `${fmtNumber(s.input_tokens ?? 0)} / ${fmtNumber(s.output_tokens ?? 0)}` : "-"}
                 </TD>
-                <TD className="text-right text-[11px]">{s.kind === "llm" ? fmtCost(s.cost_krw, hasTokens) : "-"}</TD>
+                <TD className="text-right text-[11px]">{s.kind === "llm" ? fmtCost(s.cost_usd, hasTokens) : "-"}</TD>
                 <TD className="text-right font-mono text-[11px]">{s.latency_ms ?? "-"}</TD>
               </TR>
               {open === s.step_id ? (
@@ -370,7 +369,7 @@ function UsagePanel({ usage, days, onDays }: { usage: AgentUsageResponse | null;
             <span>
               비용 {usage.totals.cost_unknown_calls > 0
                 ? `${PRICE_UNKNOWN} (${fmtNumber(usage.totals.cost_unknown_calls)}건)`
-                : fmtCost(usage.totals.cost_krw, true)}
+                : fmtCost(usage.totals.cost_usd, true)}
             </span>
           </div>
           {usage.items.length > 0 ? (
@@ -394,7 +393,7 @@ function UsagePanel({ usage, days, onDays }: { usage: AgentUsageResponse | null;
                     <TD className="text-right font-mono text-[11px]">{fmtNumber(u.input_tokens)}</TD>
                     <TD className="text-right font-mono text-[11px]">{fmtNumber(u.output_tokens)}</TD>
                     <TD className="text-right text-[11px]">
-                      {u.cost_unknown_calls > 0 ? PRICE_UNKNOWN : fmtCost(u.cost_krw, u.input_tokens + u.output_tokens > 0)}
+                      {u.cost_unknown_calls > 0 ? PRICE_UNKNOWN : fmtCost(u.cost_usd, u.input_tokens + u.output_tokens > 0)}
                     </TD>
                   </TR>
                 ))}

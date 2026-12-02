@@ -88,7 +88,12 @@ def parse_choice(text: str | None) -> str | None:
 
 
 async def llm_route(message: str) -> str | None:
-    # 라우터 분류에만 짧은 타임아웃 — 늦으면 원래 답으로 끝낸다
-    res = await ainvoke_llm("router", ROUTER_SYSTEM, f"[질문]\n{message}", max_tokens=64,
-                            timeout=settings.ROUTER_LLM_TIMEOUT_SEC)
+    # 라우터 분류에만 짧은 타임아웃 — 늦거나 하루 비용 상한이면 원래 답으로 끝낸다
+    from .budget import BudgetReached
+
+    try:
+        res = await ainvoke_llm("router", ROUTER_SYSTEM, f"[질문]\n{message}", max_tokens=64,
+                                timeout=settings.ROUTER_LLM_TIMEOUT_SEC)
+    except BudgetReached:
+        return None
     return parse_choice(res.text if res else None)

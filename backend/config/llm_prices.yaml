@@ -1,34 +1,38 @@
-# LLM 단가 (100만 토큰당 달러). 비용(원) = 토큰 × 단가 / 1,000,000 × USD_KRW_RATE
-# - 단가를 확인하지 못한 모델은 null → 비용 NULL, 화면에 "단가 확인 필요".
-# - 환율은 .env 의 USD_KRW_RATE. 1차 출처를 확인하지 못해 비워 둠(비용 NULL).
-# - status: active | deprecated | retired  (기본 모델이 지원 종료됐는지 일찍 잡으려고 둠)
-checked_at: "2026-11-27"
-usd_krw_rate_source: null        # 예: 한국은행 ECOS 매매기준율 URL. 확인하면 채움
-usd_krw_rate_checked_at: null
+# LLM 단가 (100만 토큰당 달러). 비용(달러) = 입력 토큰 × input / 1,000,000 + 출력 토큰 × output / 1,000,000
+# - 실행 기록(AI_AGENT_STEP.COST_USD)에는 달러로 저장하고, 화면에서 한국은행 ECOS 환율(기준일 표시)로 원을 함께 보여 준다.
+# - 단가를 확인하지 못한 모델은 null → 비용 NULL, 화면에 "단가 없음"(0원으로 숨기지 않음).
+# - user_label: 고객 화면에 보이는 쉬운 이름 (예: "빠른 답 · gpt-6-luna"). 관리자 화면은 실제 이름만.
+# - 공개 데모에서 고를 수 있는 모델 = 입력 단가가 demo_max_input_per_1m 이하인 모델.
+# - status: active | deprecated | retired. 값은 각 제공사 공식 페이지에서 확인한 것만(kitten 단가표 2026-11-28 확인값과 같음).
+checked_at: "2026-11-28"
+demo_max_input_per_1m: 0.5
 
 models:
-  groq:
-    openai/gpt-oss-20b:
-      input: 0.075
-      output: 0.30
+  openai:
+    gpt-6-luna:
+      input: 0.10
+      output: 0.50
       status: active
-      source: https://console.groq.com/docs/model/openai/gpt-oss-20b
-    llama-3.1-8b-instant:
-      input: null
-      output: null
-      status: retired            # 2026-08-16 종료 (https://console.groq.com/docs/deprecations)
-  mistral:
-    ministral-8b-latest:
-      input: 0.15
-      output: 0.15
+      user_label: 빠른 답
+      source: https://developers.openai.com/api/docs/pricing
+      note: 27만2천 토큰 초과 프롬프트는 0.20 / 0.75
+    gpt-6.2-sol:
+      input: 2.00
+      output: 10.00
       status: active
-      source: https://docs.mistral.ai/inference/pricing
-    open-mistral-7b:
-      input: null
-      output: null
-      status: retired            # 2025-03-30 종료
-  huggingface:
-    meta-llama/Llama-3.1-8B-Instruct:
-      input: null                # HF 라우터는 연결된 추론 제공사마다 단가가 달라 확인하지 못함
-      output: null
+      user_label: 깊이 있는 답
+      source: https://developers.openai.com/api/docs/pricing
+  anthropic:
+    claude-haiku-5-5:
+      input: 0.10
+      output: 0.50
       status: active
+      user_label: 꼼꼼한 답
+      source: https://platform.claude.com/docs/en/about-claude/pricing
+      note: 프롬프트 10만 토큰 초과 시 0.50 / 2.50
+    claude-sonnet-5-5:
+      input: 2.00
+      output: 10.00
+      status: active
+      user_label: 깊이 있는 답
+      source: https://platform.claude.com/docs/en/about-claude/pricing

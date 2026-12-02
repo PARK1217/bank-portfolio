@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import structlog
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..schema.chatbot import (
     ChatAction,
     ChatFeedbackRequest,
     ChatMessageItem,
+    ChatModelRef,
+    ChatModelsResponse,
     ChatSendRequest,
     ChatSendResponse,
     ChatSourceClause,
@@ -65,6 +67,9 @@ def _to_msg(m: dict) -> ChatMessageItem:
         created_at=m["created_at"],
         route=m.get("route"),
         run_id=m.get("run_id"),
+        model_used=ChatModelRef(**m["model_used"]) if m.get("model_used") else None,
+        retry_models=[ChatModelRef(**r) for r in (m.get("retry_models") or [])],
+        budget_reached=bool(m.get("budget_reached")),
     )
 
 
@@ -74,7 +79,12 @@ async def send_message(
     user: CurrentCustomer = Depends(current_customer),
     tokens: TokenService = Depends(get_token_service),
 ) -> ChatSendResponse:
-    result = await chat_send(user.customer_no, req.message, req.session_id, tokens)
+    try:
+        result = await chat_send(user.customer_no, req.message, req.session_id, tokens,
+                                 model=req.model.model_dump() if req.model else None)
+    except PermissionError:
+        raise HTTPException(status_code=403, detail={"code": "E_MODEL_NOT_ALLOWED",
+                                                     "message": "고를 수 없는 답변 모델입니다."})
     # USER 챗봇 — 내부 화면 코드(SCR-XX-NNN) 정리
     redact_assistant_message(result.get("assistant_message"))
     log.info(
@@ -88,6 +98,18 @@ async def send_message(
         user_message=_to_msg(result["user_message"]),
         assistant_message=_to_msg(result["assistant_message"]),
     )
+
+
+@router.get("/models", response_model=ChatModelsResponse)
+async def get_chat_models(user: CurrentCustomer = Depends(current_customer)) -> ChatModelsResponse:
+    """고객 챗봇 「답변 모델: 자동 ▾」 칩 — 관리자가 허용한 모델 중 싼 모델만."""
+    from ..agents import budget
+    from ..agents.user_models import allowed, user_type_of
+    from ..db import get_pool
+
+    ut = user_type_of(user.customer_no, "USER")
+    st = await budget.status(get_pool())
+    return ChatModelsResponse(models=[ChatModelRef(**m) for m in allowed(ut)], budget_reached=st["reached"])
 
 
 @router.get("/faq", response_model=FaqListResponse)

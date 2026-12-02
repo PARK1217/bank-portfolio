@@ -42,6 +42,7 @@ services:
       - ./db/29_loan_decision_reasons.sql:/docker-entrypoint-initdb.d/29_loan_decision_reasons.sql:ro
       # 에이전트 실행 기록(AI_AGENT_RUN/STEP) + AI_LLM_CALL_LOG.RUN_ID·STEP_ID. fresh init 자동 적용.
       - ./db/30_agent_trace.sql:/docker-entrypoint-initdb.d/30_agent_trace.sql:ro
+      - ./db/31_ai_settings.sql:/docker-entrypoint-initdb.d/31_ai_settings.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U bank -d bank"]
       interval: 5s
@@ -63,11 +64,14 @@ services:
       # 컨테이너 wall-clock 을 KST 로 고정 → datetime.now() / NOW() / 로그 timestamp 모두 KST.
       # JWT 의 iat/exp 는 명시적으로 datetime.now(timezone.utc) 를 쓰므로 표준대로 UTC 유지.
       TZ: Asia/Seoul
-      # LLM API (host `.env` 에서 보간, gitignore). 미설정 시 fallback 응답.
-      GROQ_API_KEY: ${GROQ_API_KEY:-}
-      MISTRAL_API_KEY: ${MISTRAL_API_KEY:-}
-      HUGGINGFACE_API_KEY: ${HUGGINGFACE_API_KEY:-}
-      LLM_PROVIDER: ${LLM_PROVIDER:-groq}
+      # LLM API (host `.env` 에서 보간, gitignore). OpenAI·Anthropic 두 키만. 둘 다 없으면 LLM 없는 경로로 응답.
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # 공개 데모 하루 LLM 비용 상한(달러) · 모델 설정 저장 가능 사번 · 환율(한국은행 ECOS)
+      AI_DAILY_BUDGET_USD: ${AI_DAILY_BUDGET_USD:-1}
+      AI_SETTINGS_ADMINS: ${AI_SETTINGS_ADMINS:-}
+      ECOS_API_KEY: ${ECOS_API_KEY:-}
+      USD_KRW_RATE: ${USD_KRW_RATE:-}
       # Phoenix OTLP — 가이드 §9.2.2 LLM/Agent 관측. phoenix 서비스 미가동 시 export 실패는 graceful degrade.
       PHOENIX_COLLECTOR_ENDPOINT: ${PHOENIX_COLLECTOR_ENDPOINT:-http://phoenix:6006}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-http://phoenix:6006/v1/traces}

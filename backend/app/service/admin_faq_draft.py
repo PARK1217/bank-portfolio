@@ -130,7 +130,7 @@ async def generate_draft(
         fn=lambda _inp: _generate_draft(questions=questions, audience_cd=audience_cd),
         inputs={"summary": f"FAQ 초안 — 질문 {len(questions)}건: {questions[0]}"},
         outcome_of=lambda r: ("ok", "draft") if r else ("error", "draft_failed"),
-        audience=(audience_cd or "USER").upper(),
+        audience=(audience_cd or "USER").upper(), user_type="admin",
     )
 
 

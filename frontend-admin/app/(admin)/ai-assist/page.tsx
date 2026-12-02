@@ -14,7 +14,7 @@ import {
 } from "lucide-react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api } from "@/lib/api";
+import { api, type ChatModelRef, type ChatModelsResponse } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 
@@ -37,6 +37,11 @@ interface AssistantMessage {
   confidence: string | null;
   follow_up_questions?: string[];
   created_at: string;
+  /** 실제로 답한 모델(LLM 답일 때만) */
+  model_used?: ChatModelRef | null;
+  /** 답이 안 나왔을 때 「다른 모델로 다시 물어보기」 후보 */
+  retry_models?: ChatModelRef[];
+  budget_reached?: boolean;
 }
 
 interface SendResponse {
@@ -105,6 +110,23 @@ export default function AiAssistPage() {
   const [input, setInput] = useState("");
   const [sending, setSending] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  // 답변 모델 칩 — 관리자가 「AI 모델」 화면에서 허용한 모델(실제 이름). null = 자동(작업 종류별 1·2순위)
+  const [models, setModels] = useState<ChatModelRef[]>([]);
+  const [chosen, setChosen] = useState<ChatModelRef | null>(null);
+  const [budgetReached, setBudgetReached] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      try {
+        const r = await api.get<ChatModelsResponse>("/api/admin/chatbot/models");
+        setModels(r.models);
+        setBudgetReached(r.budget_reached);
+      } catch {
+        setModels([]);
+      }
+    })();
+  }, []);
 
   // 사이드 패널 — 세션 목록 + 검색
   const [sessions, setSessions] = useState<SessionListItem[]>([]);
@@ -185,7 +207,7 @@ export default function AiAssistPage() {
     scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: "smooth" });
   }, [messages.length]);
 
-  async function send(text: string) {
+  async function send(text: string, model: ChatModelRef | null = chosen) {
     if (!text.trim() || sending) return;
     setSending(true);
 
@@ -206,8 +228,10 @@ export default function AiAssistPage() {
       const res = await api.post<SendResponse>("/api/admin/chatbot/messages", {
         message: text,
         session_id: sessionId,
+        model: model ? { provider: model.provider, model: model.model } : null,
       });
       setSessionId(res.session_id);
+      if (res.assistant_message.budget_reached) setBudgetReached(true);
       setMessages((prev) => [
         ...prev.filter((m) => m.message_id !== optimistic.message_id),
         res.user_message,
@@ -391,6 +415,26 @@ export default function AiAssistPage() {
                   ))}
                 </div>
               )}
+              {m.role_cd === "ASSISTANT" && m.retry_models && m.retry_models.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-center gap-1 border-t border-foreground/10 pt-2">
+                  <span className="text-[11px] opacity-70">다른 모델로 다시 물어보기:</span>
+                  {m.retry_models.map((r) => (
+                    <button
+                      key={`${r.provider}|${r.model}`}
+                      type="button"
+                      disabled={sending}
+                      onClick={() => {
+                        const idx = messages.findIndex((x) => x.message_id === m.message_id);
+                        const q = [...messages.slice(0, idx)].reverse().find((x) => x.role_cd === "USER");
+                        if (q) void send(q.content, r);
+                      }}
+                      className="rounded-full border bg-background px-2 py-0.5 text-[11px] hover:bg-accent disabled:opacity-50"
+                    >
+                      {r.label ?? `${r.provider} ${r.model}`}
+                    </button>
+                  ))}
+                </div>
+              )}
               {m.role_cd === "ASSISTANT" && (
                 <div className="mt-2 flex items-center justify-between gap-2 border-t border-foreground/10 pt-1.5">
                   {m.rag_tier_cd ? (
@@ -404,7 +448,7 @@ export default function AiAssistPage() {
                         const confLabel: Record<string, string> = {
                           HIGH: "높음", MEDIUM: "보통", LOW: "낮음",
                         };
-                        return `${tierLabel[m.rag_tier_cd] ?? m.rag_tier_cd}${m.confidence ? ` · 신뢰도 ${confLabel[m.confidence] ?? m.confidence}` : ""}`;
+                        return `${tierLabel[m.rag_tier_cd] ?? m.rag_tier_cd}${m.confidence ? ` · 신뢰도 ${confLabel[m.confidence] ?? m.confidence}` : ""}${m.model_used?.label ? ` · ${m.model_used.label}` : ""}`;
                       })()}
                     </div>
                   ) : <span />}
@@ -472,6 +516,33 @@ export default function AiAssistPage() {
         )}
       </div>
 
+      {(models.length > 0 || budgetReached) && (
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-xs">
+          {models.length > 0 && (
+            <label className="flex items-center gap-1 rounded-full border bg-card px-2 py-1">
+              <span className="text-muted-foreground">답변 모델:</span>
+              <select
+                className="bg-transparent text-xs focus:outline-none"
+                value={chosen ? `${chosen.provider}|${chosen.model}` : ""}
+                onChange={(e) => setChosen(models.find((x) => `${x.provider}|${x.model}` === e.target.value) ?? null)}
+                disabled={sending}
+              >
+                <option value="">자동</option>
+                {models.map((x) => (
+                  <option key={`${x.provider}|${x.model}`} value={`${x.provider}|${x.model}`}>
+                    {x.label ?? `${x.provider} ${x.model}`}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {budgetReached && (
+            <span className="rounded-full bg-warning/15 px-2 py-1 text-warning">
+              오늘 AI 사용 한도에 닿아 AI 합성 답은 내일 다시 나옵니다(자료 그대로 답은 계속 됨)
+            </span>
+          )}
+        </div>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
