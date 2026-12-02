@@ -155,7 +155,7 @@ export default function AiModelsPage() {
   async function saveChains(reset = false) {
     if (!draft || saving) return;
     const text = reset
-      ? "작업 종류별 모델 순서를 기본(OpenAI gpt-6-luna → Anthropic claude-haiku-5-5)으로 되돌릴까요?"
+      ? "작업 종류별 모델 순서를 기본(Anthropic claude-haiku-5-5 → OpenAI gpt-6-luna)으로 되돌릴까요?"
       : `AI 모델 순서를 이렇게 바꿀까요?\n\n${(Object.keys(draft) as ChainLevel[])
           .map((l) => `${data?.levels.find((x) => x.level === l)?.label}: ${draft[l].filter(Boolean).map((s) => nameOf(s!)).join(" → ")}`)
           .join("\n")}\n\n다음 요청부터 바로 적용돼요.`;
@@ -245,7 +245,7 @@ export default function AiModelsPage() {
             <CardHeader className="pb-2">
               <CardTitle className="text-base">작업 종류별 순서</CardTitle>
               <CardDescription className="text-xs">
-                1순위가 실패하면 2순위, 그다음 키가 있는 기본 모델 순서로 넘어갑니다. 저장하지 않으면 기본(OpenAI → Anthropic)을 씁니다.
+                1순위가 실패하면 2순위, 그다음 키가 있는 기본 모델 순서로 넘어갑니다. 저장하지 않으면 기본(Anthropic claude-haiku-5-5 → OpenAI gpt-6-luna)을 씁니다.
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">

@@ -102,7 +102,7 @@
 |---|---|---|
 | 제공사 | Groq → Mistral → HF (`LLM_PROVIDER`, `AGENT_MODEL_*`) | OpenAI · Anthropic 두 키만. Groq·Mistral·HF 호출·패키지 삭제 |
 | 모델 순서 | .env (재시작 필요) | 작업 종류(일반 답변·빠른 응답)별 1·2순위를 관리자 화면에서 → `AI_APP_SETTING`, 다음 요청부터 적용 |
-| 기본 모델 | Groq `openai/gpt-oss-20b` | OpenAI `gpt-6-luna` → Anthropic `claude-haiku-5-5` (둘 다 입력 $0.10/100만) |
+| 기본 모델 | Groq `openai/gpt-oss-20b` | Anthropic `claude-haiku-5-5` → OpenAI `gpt-6-luna` (둘 다 입력 $0.10/100만). 처음엔 luna 1순위였으나 배포 당일 OpenAI 무료 등급 하루 토큰 한도("try again in 21h59m", 여러 프로젝트 공유)에 막혀 haiku 1순위로 바꿈 |
 | 답변 평가 모델 | balanced | fast (답마다 4번 부르므로) |
 | 키 상태 | 로그로만 | 시험 호출로 사용 가능·키 없음·키 틀림·크레딧 없음·모델 없음·요청 한도·시간 초과 (10분 기억) |
 | 사용자 모델 선택 | 없음 | 「답변 모델: 자동 ▾」 칩(고객·관리자). 고객은 입력 $0.5/100만 이하만. 고르면 그 모델 하나만, 실패하면 「다른 모델로 다시 물어보기」 |

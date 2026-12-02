@@ -1,7 +1,7 @@
 """공통 LLM 어댑터 — 프로젝트 안의 모든 LLM 호출이 여기를 지난다.
 
 - 제공사: OpenAI · Anthropic 두 개만 (2026-12-02 결정, Groq·Mistral·HF 호출·대체 경로는 지움).
-- 순서(작업 종류별): 관리자 화면에서 고른 1·2순위(AI_APP_SETTING) → 키가 있는 나머지 기본 모델(OpenAI → Anthropic).
+- 순서(작업 종류별): 관리자 화면에서 고른 1·2순위(AI_APP_SETTING) → 키가 있는 나머지 기본 모델(Anthropic → OpenAI).
   사용자가 챗봇에서 모델을 고르면 그 모델 하나만 시도한다(실패하면 안내 + 다른 모델로 다시 묻기).
 - 작업 종류: agents.yaml 의 model_level — fast(빠른 응답) / 나머지는 balanced(일반 답변).
 - 모델 객체: LangChain ChatOpenAI / ChatAnthropic. 새 모델은 생각(reasoning) 토큰도 max_tokens 에 들어가므로
@@ -37,6 +37,9 @@ log = structlog.get_logger("agents.llm")
 
 # 기본 모델(관리자 설정이 없을 때). 둘 다 공개 데모 기준(입력 $0.5/100만 이하) 안의 싼 모델.
 DEFAULT_MODELS = {"openai": "gpt-6-luna", "anthropic": "claude-haiku-5-5"}
+# 저장한 설정이 없을 때의 순서 — 1순위 claude-haiku-5-5, 2순위 gpt-6-luna (2026-12-02 결정: OpenAI 무료 등급은
+# 하루 토큰 한도를 여러 프로젝트가 같이 써서 몇 시간씩 막힘. 크레딧이 있는 Anthropic 을 앞에)
+DEFAULT_ORDER = ("anthropic", "openai")
 PROVIDER_LABEL = {"openai": "OpenAI", "anthropic": "Anthropic"}
 TIMEOUT_SEC = 30.0
 REASONING_MIN_MAX_TOKENS = 4000   # 생각 토큰 포함 — kitten 과 같은 값
@@ -78,7 +81,7 @@ def models_for(agent_id: str, requested: tuple[str, str] | None = None) -> list[
         pair = (ref["provider"], ref["model"])
         if has_key(pair[0]) and pair not in out:
             out.append(pair)
-    for p in PROVIDERS:  # 관리자 1·2순위가 모두 실패하면 키가 있는 나머지 기본 모델이 대체
+    for p in DEFAULT_ORDER:  # 관리자 1·2순위가 모두 실패하면 키가 있는 나머지 기본 모델이 대체
         pair = (p, DEFAULT_MODELS[p])
         if has_key(p) and pair not in out:
             out.append(pair)
@@ -197,7 +200,8 @@ CHECK_REASON = {
     "auth": "키가 잘못됐거나 권한 없음",
     "credit": "크레딧(잔액) 부족",
     "not_found": "없는 모델 이름이거나 이 키로 쓸 수 없는 모델",
-    "rate_limit": "요청 한도 초과 — 잠시 뒤 다시 확인",
+    "rate_limit": "요청이 몰려 잠시 막힘 — 잠시 뒤 다시 확인",
+    "quota": "사용 한도를 다 씀(몇 시간 뒤 풀림)",
     "timeout": "응답 없음(30초)",
     "empty": "빈 응답",
     "error": "호출 실패",
@@ -218,14 +222,22 @@ def classify_error(err: BaseException) -> str:
     text = f"{type(err).__name__} {getattr(err, 'code', '')} {body or ''} {err}".lower()
     if isinstance(err, (asyncio.TimeoutError, TimeoutError)) or re.search(r"timed? ?out|timeout", text):
         return "timeout"
-    if re.search(r"insufficient_quota|credit balance|no credits|credits? remaining|out of credits|billing|"
-                 r"balance is too low|quota", text):
+    # 크레딧 없음: OpenAI insufficient_quota·"no credits remaining" / Anthropic "credit balance is too low".
+    # 몰림 제한 안내문에도 결제 페이지 주소(/account/billing)·"add a payment method" 가 붙어 오므로 billing 단어로는 판단하지 않는다.
+    if re.search(r"insufficient_quota|credit balance|exceeded your current quota|no credits|credits? remaining|"
+                 r"out of credits|balance is too low", text):
         return "credit"
     if status in (401, 403) or re.search(r"authentication|invalid.{0,20}(api.?)?key|permission", text):
         return "auth"
     if status == 404 or re.search(r"model_not_found|not[_ ]found|does not exist|unknown model|invalid model", text):
         return "not_found"
     if status == 429 or re.search(r"rate.?limit|too many requests", text):
+        # "try again in 21h59m" 처럼 오래 기다려야 하면 한도 소진(무결제 등급 하루 토큰 한도 등) — 기다리지 않고 다음 모델로
+        m = re.search(r"try again in (?:(\d+)h)?(?:(\d+)m(?!s))?(?:([\d.]+)s)?", text)
+        if m and any(m.groups()):
+            wait = int(m.group(1) or 0) * 3600 + int(m.group(2) or 0) * 60 + float(m.group(3) or 0)
+            if wait > 120:
+                return "quota"
         return "rate_limit"
     return "error"
 

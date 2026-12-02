@@ -1500,7 +1500,7 @@ export interface ModelRef {
   model: string;
 }
 
-export type ModelCheckKind = "ok" | "no_key" | "auth" | "credit" | "not_found" | "rate_limit" | "timeout" | "empty" | "error";
+export type ModelCheckKind = "ok" | "no_key" | "auth" | "credit" | "not_found" | "rate_limit" | "quota" | "timeout" | "empty" | "error";
 
 export interface ModelCheck extends ModelRef {
   ok: boolean;

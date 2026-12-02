@@ -74,7 +74,7 @@ async def lifespan(app: FastAPI):
     from .db import get_pool as _get_pool
 
     await check_schema(_get_pool())
-    # 관리자 AI 모델 설정(db/31 AI_APP_SETTING) — 없으면 기본 순서(OpenAI → Anthropic)
+    # 관리자 AI 모델 설정(db/31 AI_APP_SETTING) — 없으면 기본 순서(Anthropic → OpenAI)
     from .agents import model_settings as _model_settings
 
     await _model_settings.load(_get_pool())

@@ -1,6 +1,6 @@
 # 다온뱅크 에이전트 구성. 코드(app/agents/config.py)가 이 파일을 읽어 도구 목록·한도·모델 수준을 정한다.
 # model_level = 작업 종류: balanced(일반 답변) / fast(빠른 응답). 종류별 1·2순위 모델은 관리자 화면(AI 모델)에서 고르고
-# DB(AI_APP_SETTING)에 저장한다. 설정이 없으면 기본 OpenAI gpt-6-luna → Anthropic claude-haiku-5-5 (app/agents/llm.py).
+# DB(AI_APP_SETTING)에 저장한다. 설정이 없으면 기본 Anthropic claude-haiku-5-5 → OpenAI gpt-6-luna (app/agents/llm.py).
 
 router:
   id: router

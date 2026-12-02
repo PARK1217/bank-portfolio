@@ -17,7 +17,8 @@ def test_models_for_defaults_follow_provider_order(fake_llm, monkeypatch):
     # 키가 OpenAI 하나뿐이면 OpenAI 기본 모델만
     assert agent_llm.models_for("faq_agent") == [("openai", "gpt-6-luna")]
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "k")
-    assert agent_llm.models_for("faq_agent") == [("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-5-5")]
+    # 저장한 설정이 없으면 1순위 claude-haiku-5-5, 2순위 gpt-6-luna (2026-12-02 결정)
+    assert agent_llm.models_for("faq_agent") == [("anthropic", "claude-haiku-5-5"), ("openai", "gpt-6-luna")]
 
 
 def test_models_for_uses_admin_chain_per_level(fake_llm, monkeypatch):
@@ -27,9 +28,9 @@ def test_models_for_uses_admin_chain_per_level(fake_llm, monkeypatch):
     # balanced(faq_agent): 관리자 1·2순위 → 나머지 기본 모델이 대체
     assert agent_llm.models_for("faq_agent") == [
         ("anthropic", "claude-sonnet-5-5"), ("openai", "gpt-6.2-sol"),
-        ("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-5-5")]
+        ("anthropic", "claude-haiku-5-5"), ("openai", "gpt-6-luna")]
     # fast(router·answer_eval_agent): 저장한 것이 없으면 기본 순서
-    assert agent_llm.models_for("answer_eval_agent") == [("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-5-5")]
+    assert agent_llm.models_for("answer_eval_agent") == [("anthropic", "claude-haiku-5-5"), ("openai", "gpt-6-luna")]
 
 
 def test_chain_skips_provider_without_key(fake_llm):
@@ -61,7 +62,7 @@ async def test_first_fails_then_second_answers(fake_llm, monkeypatch):
     monkeypatch.setattr(settings, "ANTHROPIC_API_KEY", "k")
 
     def answer(system, user, provider, model):
-        if provider == "openai":
+        if provider == "anthropic":
             raise RuntimeError("Error code: 429 - rate limit")
         return "두 번째 제공사 답"
 
@@ -69,16 +70,16 @@ async def test_first_fails_then_second_answers(fake_llm, monkeypatch):
     trace = Trace(entry="chat", request="q")
     with use_trace(trace):
         res = await agent_llm.ainvoke_llm("faq_agent", "sys", "user", max_tokens=50)
-    assert res.text == "두 번째 제공사 답" and res.provider == "anthropic"
+    assert res.text == "두 번째 제공사 답" and res.provider == "openai"
     assert res.prompt_tokens == 120 and res.completion_tokens == 30  # 응답 usage 그대로
     assert [a["ok"] for a in res.attempts] == [False, True]
     assert res.attempts[0]["kind"] == "rate_limit"
     llm_steps = [s for s in trace.steps if s.kind == "llm"]
     assert [(s.provider, s.model) for s in llm_steps] == [
-        ("openai", "gpt-6-luna"), ("anthropic", "claude-haiku-5-5")]
+        ("anthropic", "claude-haiku-5-5"), ("openai", "gpt-6-luna")]
     assert llm_steps[0].error and "429" in llm_steps[0].error
     assert llm_steps[1].input_tokens == 120 and llm_steps[1].output_tokens == 30
-    assert llm_steps[1].cost_usd == cost_usd("anthropic", "claude-haiku-5-5", 120, 30)
+    assert llm_steps[1].cost_usd == cost_usd("openai", "gpt-6-luna", 120, 30)
     assert trace.total_input_tokens == 120
     assert trace.steps_of("faq_agent") == 1  # 제공사 시도는 단계 수(max_steps)에 1번만 셈
 
@@ -161,6 +162,14 @@ class _Err(Exception):
     (_Err("Your credit balance is too low to access the Anthropic API", 400), "credit"),
     (_Err("The model `gpt-9` does not exist or you do not have access to it.", 404), "not_found"),
     (_Err("Rate limit reached for requests", 429), "rate_limit"),
+    # 몰림 제한 안내문의 결제 페이지 주소만으로 '크레딧 없음'이 되면 안 됨
+    (_Err("Rate limit reached for gpt-6-luna on tokens per min. "
+          "Add a payment method at https://platform.openai.com/account/billing", 429), "rate_limit"),
+    # 몇 시간 뒤에나 풀리는 한도(무결제 등급 하루 토큰) → 한도 소진, 바로 다음 모델
+    (_Err("Rate limit reached for gpt-6-luna on tokens per min (TPM): Limit 100000, Used 99670. "
+          "Please try again in 21h59m19.68s. Add a payment method at https://platform.openai.com/account/billing", 429),
+     "quota"),
+    (_Err("Rate limit reached. Please try again in 1m30s.", 429), "rate_limit"),
     (TimeoutError("timed out"), "timeout"),
     (_Err("internal server error", 500), "error"),
 ])

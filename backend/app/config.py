@@ -9,7 +9,7 @@ class Settings(BaseSettings):
     JWT_EXPIRE_MINUTES: int = 30  # 은행 도메인 표준 idle. 프론트엔드 카운트다운과 일치.
     CORS_ORIGINS: str = "http://localhost:3001"
 
-    # LLM API — OpenAI · Anthropic 두 키만 씀. 기본 순서 OpenAI → Anthropic, 관리자 화면(AI 모델)에서 작업 종류별로 바꿈.
+    # LLM API — OpenAI · Anthropic 두 키만 씀. 기본 순서 Anthropic → OpenAI, 관리자 화면(AI 모델)에서 작업 종류별로 바꿈.
     # 두 키가 모두 비어 있으면 챗봇은 LLM 없는 경로(FAQ 본문·약관 제목 안내)만 씀 (가이드 §3.7 환각 방지 그대로).
     OPENAI_API_KEY: str = ""
     ANTHROPIC_API_KEY: str = ""
