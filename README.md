@@ -677,6 +677,20 @@ docker compose exec backend python -m app.scripts.eval_chat_paths compare /app/d
 
 ---
 
+## 첫 화면 포털 (daon.chozip.com)
+
+`portal/index.html` 한 장짜리 정적 페이지입니다. 짙은 남색 단색 바탕에 주 버튼 「고객 뱅킹 데모 바로 보기」 하나(고객 로그인 화면으로, 데모 계정이 미리 입력돼 있음)와 보조 링크 「관리자 콘솔 보기」. `/demo` 는 고객 데모 로그인 화면으로 바로 보냅니다(`portal/demo/index.html`).
+
+```bash
+# 라이브: 서버의 nginx 컨테이너 daon-portal 이 ~/daon-portal 을 읽기 전용으로 띄움 → 파일만 바꾸면 됨 (백업 먼저)
+ssh ubuntu@<서버> 'cp -r ~/daon-portal ~/backups/daon-portal_$(date +%Y%m%d_%H%M%S)'
+scp -r portal/index.html portal/demo ubuntu@<서버>:~/daon-portal/
+```
+
+| 데스크톱 | 390px | 360px |
+|---|---|---|
+| ![](docs/screenshots/portal-desktop.jpg) | ![](docs/screenshots/portal-390.jpg) | ![](docs/screenshots/portal-360.jpg) |
+
 ## 관리자 콘솔은 어떻게 동작하나요?
 
 고객용 화면(`frontend`, 포트 3001)과 **완전히 분리된 별도 Next.js 프로젝트(`frontend-admin`, 포트 5001)** 입니다. 백엔드도 라우터 prefix 를 `/api/admin/*` 로 격리하고 직원 계정 인증을 별도로 운영합니다 — 일반 고객 JWT 로는 절대 진입 못 합니다.

@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>다온뱅크 — 인터넷은행 포트폴리오 데모</title>
+<meta name="description" content="계좌·이체·상품 가입·AI 상담 챗봇과 관리자 콘솔(대출 심사·이상거래·AI 호출 기록)을 갖춘 인터넷은행 포트폴리오 데모">
+<meta name="theme-color" content="#0f2744">
+<style>
+  :root {
+    --navy: #0f2744;
+    --navy-2: #16345a;
+    --line: rgba(255, 255, 255, .14);
+    --text: #f4f6fa;
+    --muted: #b9c4d4;
+    --gold: #e2b55c;
+    --gold-hover: #ebc477;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html { -webkit-text-size-adjust: 100%; }
+  body {
+    font-family: 'Pretendard', 'Apple SD Gothic Neo', 'Malgun Gothic', 'Segoe UI', sans-serif;
+    min-height: 100vh; min-height: 100dvh;
+    display: flex; flex-direction: column;
+    background: var(--navy); color: var(--text);
+    line-height: 1.5;
+    word-break: keep-all; overflow-wrap: break-word;  /* 한국어 단어를 중간에서 끊지 않음 */
+  }
+  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 48px 20px; }
+  .wrap { width: 100%; max-width: 560px; }
+  .brand { display: flex; align-items: center; gap: 12px; margin-bottom: 40px; }
+  .mark {
+    width: 40px; height: 40px; border-radius: 10px; flex: none;
+    background: var(--gold); color: var(--navy);
+    display: grid; place-items: center; font-weight: 800; font-size: 20px; letter-spacing: -1px;
+  }
+  .name { font-size: 20px; font-weight: 700; letter-spacing: -.3px; }
+  .name small { display: block; font-size: 12px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  h1 { font-size: 34px; line-height: 1.25; font-weight: 800; letter-spacing: -.8px; margin-bottom: 14px; }
+  .lead { color: var(--muted); font-size: 16px; margin-bottom: 32px; }
+  .primary {
+    display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+    background: var(--gold); color: var(--navy);
+    font-size: 17px; font-weight: 700; text-decoration: none;
+    padding: 16px 28px; border-radius: 12px; min-height: 56px;
+    transition: background .15s;
+  }
+  .primary:hover { background: var(--gold-hover); }
+  .primary:focus-visible, .secondary:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+  .primary svg { width: 18px; height: 18px; }
+  .hint { color: var(--muted); font-size: 13px; margin-top: 12px; }
+  .secondary-row { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  .secondary { color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+  .secondary:hover { color: var(--gold); }
+  ul.features { list-style: none; margin-top: 36px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  ul.features li { border: 1px solid var(--line); background: var(--navy-2); border-radius: 10px; padding: 12px; font-size: 13px; color: var(--muted); }
+  ul.features b { display: block; color: var(--text); font-size: 14px; margin-bottom: 2px; }
+  footer { padding: 20px; text-align: center; font-size: 12px; color: var(--muted); border-top: 1px solid var(--line); }
+  @media (max-width: 520px) {
+    main { align-items: flex-start; padding: 36px 16px; }
+    .brand { margin-bottom: 32px; }
+    h1 { font-size: 27px; }
+    .lead { font-size: 15px; margin-bottom: 24px; }
+    .primary { display: flex; width: 100%; padding: 16px 20px; }
+    ul.features { grid-template-columns: 1fr; gap: 8px; margin-top: 28px; }
+  }
+</style>
+</head>
+<body>
+  <main>
+    <div class="wrap">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">D</div>
+        <div class="name">DA·ON Bank <small>다온뱅크 · 인터넷은행 포트폴리오</small></div>
+      </div>
+
+      <h1>계좌부터 대출·AI 상담까지,<br>실제로 써 보는 인터넷은행 데모</h1>
+      <p class="lead">데모 계정이 미리 들어 있어 가입 없이 바로 둘러볼 수 있습니다.</p>
+
+      <a class="primary" href="https://daon-user.chobihome.site/login">
+        고객 뱅킹 데모 바로 보기
+        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M4 10h11M11 5l5 5-5 5"/></svg>
+      </a>
+      <p class="hint">로그인 화면에서 「로그인」만 누르면 됩니다.</p>
+
+      <ul class="features" aria-label="둘러볼 수 있는 기능">
+        <li><b>계좌·이체</b>즉시·예약·자동이체, 타행 정산</li>
+        <li><b>상품·대출</b>예적금 가입, 대출 신청·심사</li>
+        <li><b>AI 상담</b>약관 근거로 답하는 챗봇</li>
+      </ul>
+
+      <p class="secondary-row">
+        운영 쪽이 궁금하다면 <a class="secondary" href="https://daon-admin.chobihome.site">관리자 콘솔 보기</a>
+        — 대출 심사, 이상거래 조사, AI 호출 기록
+      </p>
+    </div>
+  </main>
+  <footer>© DA-ON Bank · Portfolio Demo · 실제 금융 서비스가 아닙니다</footer>
+</body>
+</html>
